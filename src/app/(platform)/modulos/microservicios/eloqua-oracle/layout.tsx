@@ -37,8 +37,8 @@ export default async function EloquaOracleLayout({ children }: { children: React
       back={{ href: "/modulos/microservicios", label: "Microservicios" }}
       sections={[
         {
-          // Solo tres (pedido del usuario, 03/12/2026): lo demás se gestiona desde el dashboard. Las otras vistas
-          // siguen existiendo por URL. No agregar vistas nuevas al menú.
+          // Solo estas tres (pedido del usuario, 03/12/2026): lo demás se gestiona desde el dashboard. Las otras vistas
+          // siguen existiendo por URL. No agregar vistas nuevas al menú. «Links personalizados» es un módulo aparte.
           label: "PRINCIPAL",
           views: [
             { label: "Resumen", href: BASE, icon: ICON_RESUMEN },

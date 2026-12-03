@@ -1,5 +1,7 @@
 import Link from "next/link";
 import ModuleShell from "@/components/ModuleShell";
+import { usuarioActual } from "@/lib/accesos-servidor";
+import { puedeVerRuta } from "@/lib/accesos";
 
 const ICON_MICROSERVICIOS = (
   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -64,7 +66,12 @@ const SUBMODULOS = [
   },
 ];
 
-export default function MicroserviciosPage() {
+export const dynamic = "force-dynamic";
+
+export default async function MicroserviciosPage() {
+  // Solo las tarjetas que el rol puede ver (/modulos/accesos).
+  const { estado } = await usuarioActual();
+  const visibles = SUBMODULOS.filter((m) => puedeVerRuta(estado, `/modulos/microservicios/${m.slug}`));
   return (
     <ModuleShell
       info={{
@@ -91,7 +98,7 @@ export default function MicroserviciosPage() {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {SUBMODULOS.map((m) => (
+          {visibles.map((m) => (
             <Link
               key={m.slug}
               href={`/modulos/microservicios/${m.slug}`}

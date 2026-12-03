@@ -1,5 +1,7 @@
 import Link from "next/link";
 import LogoutButton from "@/components/LogoutButton";
+import { usuarioActual } from "@/lib/accesos-servidor";
+import { puedeVerRuta } from "@/lib/accesos";
 
 const MODULOS = [
   {
@@ -28,9 +30,41 @@ const MODULOS = [
       </svg>
     ),
   },
+  {
+    slug: "links-personalizados",
+    titulo: "Links personalizados",
+    subtitulo: "Formularios por asesor",
+    descripcion: "Enlaces de Admisión y Más información con tu nombre, listos para compartir.",
+    color: "from-violet-500 to-purple-600",
+    iconColor: "bg-violet-50 text-violet-600",
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1" />
+      </svg>
+    ),
+  },
+  {
+    slug: "accesos",
+    titulo: "Accesos",
+    subtitulo: "Usuarios y roles",
+    descripcion: "Quién entra con Google, con qué rol y qué módulos ve cada rol.",
+    color: "from-slate-500 to-slate-700",
+    iconColor: "bg-slate-100 text-slate-700",
+    icon: (
+      <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+      </svg>
+    ),
+  },
 ];
 
-export default function ModulosPage() {
+export const dynamic = "force-dynamic";
+
+export default async function ModulosPage({ searchParams }: { searchParams: Promise<{ sin_permiso?: string }> }) {
+  // Cada uno ve solo los módulos de su rol; «Accesos» solo los admins (el middleware además bloquea la URL directa).
+  const { estado } = await usuarioActual();
+  const visibles = MODULOS.filter((m) => puedeVerRuta(estado, `/modulos/${m.slug}`));
+  const sinPermiso = (await searchParams).sin_permiso === "1";
   return (
     <div className="min-h-screen bg-gray-50">
       <header className="bg-white shadow-sm border-b border-gray-200">
@@ -48,8 +82,17 @@ export default function ModulosPage() {
           <p className="mt-2 text-sm text-gray-500">¿Con qué área deseas trabajar hoy?</p>
         </div>
 
+        {sinPermiso && (
+          <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Tu rol no tiene acceso a esa sección. Si la necesitas, pídesela al administrador.
+          </div>
+        )}
+        {!visibles.length && (
+          <p className="text-center text-sm text-gray-500">Tu rol todavía no tiene módulos asignados. Pídele al administrador que te los habilite.</p>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {MODULOS.map((m) => (
+          {visibles.map((m) => (
             <Link
               key={m.slug}
               href={`/modulos/${m.slug}`}

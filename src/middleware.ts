@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { estadoAcceso, listaAdmins, puedeVerRuta, type MetaAcceso } from "@/lib/accesos";
 
 export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
@@ -56,6 +57,24 @@ export async function middleware(request: NextRequest) {
       const url = request.nextUrl.clone();
       url.pathname = "/login";
       return NextResponse.redirect(url);
+    }
+
+    // SSO y roles (/modulos/accesos): sin acceso → cerrar sesión (ruta pública, evita el bucle con /login);
+    // sin permiso para el módulo → al inicio. Las server actions también pasan por aquí (POST a la misma ruta).
+    if (user) {
+      const estado = estadoAcceso(user.email, user.app_metadata as MetaAcceso, listaAdmins(process.env.PLATAFORMA_ADMINS));
+      if (!estado.acceso) {
+        const url = request.nextUrl.clone();
+        url.pathname = "/auth/salir";
+        url.search = "?error=sin_acceso";
+        return NextResponse.redirect(url);
+      }
+      if (!isAuthPage && !puedeVerRuta(estado, pathname)) {
+        const url = request.nextUrl.clone();
+        url.pathname = "/modulos";
+        url.search = "?sin_permiso=1";
+        return NextResponse.redirect(url);
+      }
     }
 
     // Si ya está autenticado y quiere ir a /login → redirigir a home
