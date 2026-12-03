@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   FECHA_NACIMIENTO_POR_DEFECTO,
+  MARCAS_VALIDACION,
+  marcasDe,
   NOTA_SOAP,
   camposCrearContacto,
   escribirConRespaldo,
@@ -337,5 +339,27 @@ describe("personaNueva / camposCrearContacto", () => {
     assert.equal(rest.JobTitle, "Analista");
     assert.equal(rest.DateOfBirth, undefined);
     assert.match(String(rest.AccountPartyNumber), /20155945860/);
+  });
+});
+
+describe("marcas de validación", () => {
+  const base = { dni: "73040421", nombres: "ANDRE", apellidoPaterno: " ", apellidoMaterno: "", identidadValidada: true, correo: "a@b.pe", correoValido: true, celular: "51925934629", telefonoValido: false };
+  it("identidad validada: DNI y nombre en true; correo y teléfono con su resultado; con fecha", () => {
+    const m = marcasDe(base, new Date("2026-12-03T16:00:00Z"));
+    assert.deepEqual(m, {
+      [MARCAS_VALIDACION.dni]: true,
+      [MARCAS_VALIDACION.nombre]: true,
+      [MARCAS_VALIDACION.correo]: true,
+      [MARCAS_VALIDACION.telefono]: false,
+      [MARCAS_VALIDACION.fecha]: "2026-12-03T16:00:00.000Z",
+    });
+  });
+  it("sin identidad validada no apaga las marcas de una validación anterior; con RUC validado, lo marca", () => {
+    const m = marcasDe({ ...base, identidadValidada: false, ruc: "20155945860" });
+    assert.equal(MARCAS_VALIDACION.dni in m, false);
+    assert.equal(m[MARCAS_VALIDACION.ruc], true);
+  });
+  it("sin nada que marcar, no manda nada (ni la fecha)", () => {
+    assert.deepEqual(marcasDe({ ...base, identidadValidada: false, correoValido: null, telefonoValido: null }), {});
   });
 });

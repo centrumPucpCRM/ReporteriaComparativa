@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { calcularContactabilidad } from "./contactabilidad";
-import { MOTIVOS_BAJA, correoAsesor, enlaceConversacionInfobip, enlaceLeadCrm, etiquetasCanales, etiquetasInfo, fichaCliente, frasesResumen, mesDelPrograma, motivoSinChat, nombreCliente, nombreCorto, origenDe, tresLineas, type AvisoAsesor } from "./eloqua-oracle-aviso-asesor";
+import { MOTIVOS_BAJA, tipoAccionLegible, correoAsesor, enlaceConversacionInfobip, enlaceLeadCrm, etiquetasCanales, etiquetasInfo, fichaCliente, frasesResumen, mesDelPrograma, motivoSinChat, nombreCliente, nombreCorto, origenDe, tresLineas, type AvisoAsesor } from "./eloqua-oracle-aviso-asesor";
 
 const aviso = (cambios: Partial<AvisoAsesor> = {}): AvisoAsesor => ({
   asesor: { nombre: "MARIA LOPEZ RAMOS", correo: "maria@pucp.edu.pe" },
@@ -205,5 +205,15 @@ describe("aviso al asesor (Notificar por correo)", () => {
     assert.deepEqual(origenDe({ EloquaFuente_c: "PAUTA", EloquaDetalle_c: "Instagram" }), { fuente: "PAUTA", detalle: "Instagram" });
     assert.deepEqual(origenDe({ utm_source: "facebook", utm_medium: "cpc" }), { fuente: "facebook", detalle: "cpc" });
     assert.deepEqual(origenDe({}), { fuente: "", detalle: "" });
+  });
+});
+
+describe("tipo de acción en la ficha", () => {
+  it("marketing y comercial en palabras; otro valor tal cual", () => {
+    assert.equal(tipoAccionLegible("TR_MARKETING"), "Esfuerzo Marketing");
+    assert.equal(tipoAccionLegible("TR_VENTAS"), "Esfuerzo Comercial");
+    assert.equal(tipoAccionLegible("tr_comercial"), "Esfuerzo Comercial");
+    assert.equal(tipoAccionLegible("OTRO_X"), "OTRO_X");
+    assert.deepEqual(fichaCliente({ CTRTipoDeAccion_c: "TR_MARKETING" }), [["Tipo de acción", "Esfuerzo Marketing"]]);
   });
 });

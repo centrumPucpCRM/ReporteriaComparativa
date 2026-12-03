@@ -94,6 +94,10 @@ const ETIQUETAS_PAYLOAD: Record<string, string> = {
  * El programa va con su nombre y el código CRM entre paréntesis si se conoce («Edex … (300000112518130)»; varios separados por «::»
  * van uno por línea). El id de la conversación de Infobip no va aquí: ya lo lleva el botón «Continuar su chat».
  */
+/** Tipo de acción de Eloqua en palabras: marketing o comercial (link del asesor). Otro valor se muestra tal cual. */
+const TIPOS_ACCION: Record<string, string> = { TR_MARKETING: "Esfuerzo Marketing", TR_VENTAS: "Esfuerzo Comercial", TR_COMERCIAL: "Esfuerzo Comercial" };
+export const tipoAccionLegible = (v: string) => TIPOS_ACCION[v.trim().toUpperCase()] ?? v;
+
 export function fichaCliente(payload: Record<string, unknown> | undefined, extra: { programas?: Record<string, string> } = {}): [string, string][] {
   if (!payload) return [];
   const valor = (v: unknown) => (typeof v === "boolean" ? (v ? "Sí" : "No") : v == null || typeof v === "object" ? "" : String(v).trim());
@@ -107,7 +111,8 @@ export function fichaCliente(payload: Record<string, unknown> | undefined, extra
       .filter(Boolean)
       .map((c) => (extra.programas?.[c] ? `${extra.programas[c]} (${c})` : c))
       .join("\n");
-  return llaves.map((k): [string, string] => [ETIQUETAS_PAYLOAD[k] ?? k, k === "CTRSalesPrograma_c" ? conNombre(valor(payload[k])) : valor(payload[k])]);
+  const legible = (k: string) => (k === "CTRSalesPrograma_c" ? conNombre(valor(payload[k])) : k === "CTRTipoDeAccion_c" ? tipoAccionLegible(valor(payload[k])) : valor(payload[k]));
+  return llaves.map((k): [string, string] => [ETIQUETAS_PAYLOAD[k] ?? k, legible(k)]);
 }
 
 /**
@@ -384,11 +389,6 @@ export function correoAsesor(a: AvisoAsesor) {
     ...botones.map((b) => `${b.texto}: ${b.url ?? `no disponible (${b.nota})`}`),
     ...(avisoSinChat ? ["", `⚠ ${avisoSinChat}`] : []),
     "",
-    saludo,
-    "",
-    "EN 3 LÍNEAS",
-    ...lineas.map((l, i) => `${i + 1}. ${sinNegrita(l)}`),
-    "",
     ...filas.map(([e, v]) => `${e}: ${v}`),
     ...(k
       ? [
@@ -400,6 +400,11 @@ export function correoAsesor(a: AvisoAsesor) {
           ...porQue.map((p) => `  ${conSigno(p.puntos)} ${p.texto}`),
         ]
       : []),
+    "",
+    saludo,
+    "",
+    "EN 3 LÍNEAS",
+    ...lineas.map((l, i) => `${i + 1}. ${sinNegrita(l)}`),
     "",
     `Si esta vez no avanza, marca en el CRM su motivo de baja: ${MOTIVOS_BAJA.join(" · ")}.`,
     ...(ficha.length ? ["", "FICHA COMPLETA (LO QUE ENVIÓ EL CLIENTE)", ...ficha.map(([e, v]) => `  ${e}: ${v.replaceAll("\n", " / ")}`)] : []),
@@ -446,11 +451,12 @@ ${htmlBotones ? `<td valign="middle" width="230" style="padding:24px 28px 14px 0
     ...info.map((t) => chip(escapar(t), "#e8effc", AZUL_INFO)),
   ].join("");
   const subtitulo = (t: string) => `<p style="margin:0 0 10px;font-weight:bold;color:${TINTA};font-size:13px;letter-spacing:.6px">${t}</p>`;
-  const izquierda = `<p style="margin:0 0 16px;color:#475569;font-size:15px">${escapar(saludo)}</p>
+  // Orden pedido por el usuario (03/12/2026): a la izquierda los datos del cliente; a la derecha contadores,
+  // oportunidades, «Por qué tiene N» y debajo el saludo con «En 3 líneas».
+  const tresLineasHtml = `<p style="margin:20px 0 12px;color:#475569;font-size:15px">${escapar(saludo)}</p>
 ${subtitulo("EN 3 LÍNEAS")}
-<ol style="margin:0 0 18px;padding-left:22px;font-size:15px;color:${TINTA}">${lineas.map((l) => `<li style="margin:0 0 8px">${negritas(l)}</li>`).join("")}</ol>
-<div style="border-top:1px solid #e5e7eb;margin:0 0 12px;font-size:0;line-height:0">&nbsp;</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="${F};font-size:13px">${filas
+<ol style="margin:0;padding-left:22px;font-size:15px;color:${TINTA}">${lineas.map((l) => `<li style="margin:0 0 8px">${negritas(l)}</li>`).join("")}</ol>`;
+  const izquierda = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="${F};font-size:13px">${filas
     .map(
       ([e, v]) =>
         `<tr><td valign="top" style="padding:5px 16px 5px 0;font-weight:bold;white-space:nowrap;width:1%">${escapar(e)}</td><td style="padding:5px 0">${e === "Correo" ? `<a href="mailto:${escapar(v)}" style="color:#1d4ed8">${escapar(v)}</a>` : escapar(v)}</td></tr>`,
@@ -458,13 +464,14 @@ ${subtitulo("EN 3 LÍNEAS")}
     .join("")}</table>`;
   const tile = (n: number, t: string, fondo: string, tinta: string) =>
     `<td width="33%" valign="top" style="padding:0 4px"><div style="background:${fondo};border-radius:8px;padding:12px 14px"><div style="font-size:26px;font-weight:bold;line-height:1.1;color:${tinta}">${n}</div><div style="font-size:12px;color:#334155">${t}</div></div></td>`;
-  const derecha = k
+  const resumenK = k
     ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="${F}"><tr>${tile(k.tabla.totalLeads, k.tabla.totalLeads === 1 ? "solicitud" : "solicitudes", "#f1f5f9", TINTA)}${tile(convertidos, convertidos === 1 ? "convertida" : "convertidas", "#f1f5f9", "#1d4ed8")}${tile(bajas, bajas === 1 ? "baja" : "bajas", bajas ? "#fdf0d5" : "#f1f5f9", bajas ? "#92400e" : TINTA)}</tr></table>
 <p style="margin:12px 0 16px;font-size:13px;color:#334155">${escapar(oportunidades)}</p>
 <div style="border:1px solid #e2e8f0;border-radius:8px;padding:16px 18px">${subtitulo(`POR QUÉ TIENE ${k.puntaje}`)}${porQue
         .map((p) => `<div style="padding:3px 0;font-size:13px"><b style="color:${p.puntos >= 0 ? VERDE : ROJO}">${conSigno(p.puntos).replace("-", "−")}</b> ${escapar(p.texto)}</div>`)
         .join("")}</div>`
-    : "";
+    : `<p style="margin:0;font-size:13px;color:#64748b">No se pudo leer su historial en Oracle.</p>`;
+  const derecha = `${resumenK}${tresLineasHtml}`;
   const motivo = (t: string) =>
     a.enlaces?.crm
       ? `<a href="${escapar(a.enlaces.crm)}" target="_blank" style="display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:16px;background:#ffffff;border:1px solid #cbd5e1;color:${TINTA};font-size:13px;text-decoration:none">${escapar(t)}</a>`
@@ -487,8 +494,8 @@ ${subtitulo("EN 3 LÍNEAS")}
 ${cabecera}
 <div style="padding:14px 28px 8px;border-bottom:1px solid #e5e7eb">${fichas}${avisoSinChat ? `<div style="margin:4px 0 8px;padding:10px 14px;border-radius:8px;background:#fef3c7;border:1px solid #fcd34d;color:#78350f;font-size:13px">⚠ ${escapar(avisoSinChat)}</div>` : ""}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-<td valign="top" width="${derecha ? "52%" : "100%"}" style="padding:24px 16px 24px 28px">${izquierda}</td>
-${derecha ? `<td valign="top" width="48%" style="padding:24px 28px 24px 16px">${derecha}</td>` : ""}
+<td valign="top" width="44%" style="padding:24px 16px 24px 28px">${izquierda}</td>
+<td valign="top" width="56%" style="padding:24px 28px 24px 16px">${derecha}</td>
 </tr></table>
 ${motivos}
 ${fichaHtml}

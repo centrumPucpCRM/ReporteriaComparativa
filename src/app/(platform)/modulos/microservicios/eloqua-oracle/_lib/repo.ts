@@ -307,6 +307,36 @@ export async function reintentar(ambiente: Ambiente, ids: number[]): Promise<num
   return (data as unknown[]).length;
 }
 
+/**
+ * Corrige el código CRM de una solicitud en «Código CRM inactivo» (quien llama ya lo validó en Oracle): reemplaza
+ * CTRSalesPrograma_c, guarda el antes y el después en `payload._correcciones_codigo` (nada se borra), registra el evento
+ * y la devuelve a PENDIENTE para que el flujo la retome desde Validar, que vuelve a comprobar el código.
+ */
+export async function corregirCodigoCrm(ambiente: Exclude<Ambiente, "demo">, id: number, codigos: string[], usuario: string): Promise<void> {
+  const q = db(ambiente);
+  const { data, error } = await q.from("solicitud").select("estado, payload").eq("id", id).maybeSingle();
+  if (error) fallo(ambiente, error);
+  const s = data as { estado: string; payload: Record<string, unknown> } | null;
+  if (!s) throw new Error(`La solicitud #${id} no existe.`);
+  if (s.estado !== "CODIGO_INACTIVO") throw new Error(`La solicitud #${id} ya no está en «Código CRM inactivo» (está en ${s.estado}).`);
+  const antes = String(s.payload.CTRSalesPrograma_c ?? "");
+  const despues = codigos.join("::");
+  const historial = Array.isArray(s.payload._correcciones_codigo) ? (s.payload._correcciones_codigo as unknown[]) : [];
+  const payload = { ...s.payload, CTRSalesPrograma_c: despues, _correcciones_codigo: [...historial, { antes, despues, por: usuario, en: new Date().toISOString() }] };
+  const { data: hecho, error: e2 } = await q
+    .from("solicitud")
+    .update({ payload, estado: "PENDIENTE", paso_actual: "VALIDAR", error_paso: null, error_tipo: null, error_motivo: null, error_detalle: null, updated_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("estado", "CODIGO_INACTIVO")
+    .select("id");
+  if (e2) fallo(ambiente, e2);
+  if (!(hecho as unknown[]).length) throw new Error(`La solicitud #${id} cambió de estado mientras se corregía: vuelve a intentarlo.`);
+  await registrarEventos(ambiente, id, [
+    { paso: "CODIGO_CRM_INACTIVO", resultado: "OK", duracion_ms: 0, detalle: { corregido: true, antes, despues, por: usuario, motivo: `Código CRM corregido a mano: ${antes || "—"} → ${despues}. Vuelve a Validar.` } },
+  ]);
+  avisar(ambiente, { id, estado: "PENDIENTE" });
+}
+
 /** Reintenta todas las solicitudes que se detuvieron en un paso (botón del canvas). */
 export async function reintentarPorPaso(ambiente: Ambiente, paso: string): Promise<number> {
   if (ambiente === "demo") {

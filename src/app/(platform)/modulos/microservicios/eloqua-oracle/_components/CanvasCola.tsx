@@ -102,7 +102,7 @@ export default function CanvasCola({ cola: real, umbralDni, tiempos, ambiente }:
       const sub = [
         c?.enCurso ? `${c.enCurso} en curso` : "",
         c?.errores ? `${c.errores} con error` : "",
-        c?.enEspera ? `${c.enEspera} esperando al cliente` : "",
+        c?.enEspera ? `${c.enEspera} ${id === "CODIGO_CRM_INACTIVO" ? "esperando el código correcto" : "esperando al cliente"}` : "",
         c?.fuera ? `${c.fuera} salieron hoy` : "",
       ]
         .filter(Boolean)

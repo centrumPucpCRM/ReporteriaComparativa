@@ -9,6 +9,7 @@ import { FORMULARIOS, faltantes, payloadDeFormulario, type FormularioId } from "
 import { ejecutarIdentidad, type EventoPaso, type QuePrueba, type ResultadoIdentidad } from "@/lib/identidad/pasos";
 import { probarPasoUnitario, type EntradaPrueba } from "@/lib/identidad/unitarios";
 import { leerManifest } from "@/lib/identidad/padron";
+import { programasPorCodigo } from "@/lib/oracle-crm";
 import { apiReniecConfigurada } from "@/lib/identidad/externa";
 import { sincronizarExcels } from "@/lib/regla-ventas/sincronizar";
 import * as repo from "./_lib/repo";
@@ -131,6 +132,28 @@ export async function reintentarSolicitudes(ids: number[]): Promise<Resultado> {
     const n = await repo.reintentar(amb, ids);
     await procesarDespues(amb);
     return `${n} solicitud(es) vuelven a la cola`;
+  });
+}
+
+/**
+ * «Código CRM inactivo» → poner el código correcto: lo valida en Oracle en el momento (que exista y esté Activo) y, si
+ * pasa, la solicitud retoma el flujo desde Validar, que lo vuelve a comprobar. Acepta varios códigos (con «::», coma o
+ * espacio).
+ */
+export async function corregirCodigoCrm(id: number, texto: string): Promise<Resultado> {
+  return ejecutar(async (amb, usuario) => {
+    const codigos = [...new Set(texto.split(/::|[,;\s]+/).map((c) => c.replace(/\D/g, "")).filter(Boolean))];
+    if (!codigos.length) throw new Error("Escribe el código CRM (solo números).");
+    const catalogo = await programasPorCodigo(codigos);
+    const malos = codigos
+      .map((c) => ({ c, p: catalogo.get(c) }))
+      .filter((x) => x.p?.estado !== "Activo")
+      .map((x) => `${x.c}: ${!x.p ? "no existe en el catálogo de Oracle" : x.p.estado ? `está ${x.p.estado}` : "no tiene estado"}`);
+    if (malos.length) throw new Error(`No se retomó: ${malos.join(" · ")}.`);
+    if (amb === "demo") return `Demo: ${codigos.join(", ")} es válido, pero no se guarda nada`;
+    await repo.corregirCodigoCrm(amb, id, codigos, usuario);
+    await procesarDespues(amb);
+    return `Código corregido (${codigos.map((c) => `${c} · ${catalogo.get(c)!.nombre}`).join(", ")}): la solicitud #${id} retoma el flujo desde Validar`;
   });
 }
 

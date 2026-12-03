@@ -18,8 +18,9 @@
  * - Si a Eloqua le falta correo o celular (o vino inválido), se recupera del contacto para el resto del flujo,
  *   salvo que el contacto haya marcado que no desea contacto por ese canal.
  *
- * Las marcas de validación (CTRDniValidado_c, CTRNombreValidado_c, correo y teléfono válidos) todavía no existen en
- * Oracle: hay que crearlas en Application Composer. Por eso no se escriben.
+ * Las marcas de validación (DNI, nombre y RUC validados, correo y teléfono válidos, fecha) se intentan escribir siempre,
+ * cada una por separado, y la respuesta de Oracle queda en el evento (`marcas`), sea OK o error: así se ve en cada
+ * solicitud si el campo ya existe en Oracle. Nunca detienen el flujo. Ver `MARCAS_VALIDACION`.
  */
 import { normalizarDni } from "@/lib/eloqua-oracle";
 import { CAMPOS_CONTACTO_EXTRA, LLAVES_NO_ESCRITAS, fechaIso, type CampoContactoExtra } from "@/lib/eloqua-oracle-formularios";
@@ -39,7 +40,59 @@ import {
 } from "@/lib/oracle-crm";
 
 const CONTROL_TRIGGER = { PersonDEO_CTREloquaControlDeActualizacion_c: false };
-const MARCAS_PENDIENTES = "Las marcas de validación aún no existen en Oracle: no se escribieron";
+/**
+ * Campos del contacto en Oracle para las marcas de validación (Application Composer, objeto Persona → prefijo
+ * PersonDEO_). Por confirmar con Oracle: si un nombre no existe, el evento lo registra con la respuesta de Oracle.
+ */
+export const MARCAS_VALIDACION = {
+  dni: "PersonDEO_CTRDniValidado_c",
+  nombre: "PersonDEO_CTRNombreValidado_c",
+  ruc: "PersonDEO_CTRRucValidado_c",
+  correo: "PersonDEO_CTRCorreoValido_c",
+  telefono: "PersonDEO_CTRTelefonoValido_c",
+  fecha: "PersonDEO_CTRFechaValidacion_c",
+} as const;
+
+export interface ResultadoMarca {
+  campo: string;
+  valor: unknown;
+  resultado: "escrito" | "falló";
+  /** Lo que respondió Oracle (texto original del error, o "OK"). */
+  respuesta: string;
+  motivo?: string;
+}
+
+/**
+ * Qué marcas corresponden a esta solicitud. DNI, nombre y RUC solo se marcan en true (validados aquí): si no se
+ * validaron no se mandan, para no apagar una marca de una validación anterior. Correo y teléfono, el último resultado.
+ */
+export function marcasDe(d: DatosContacto, ahora = new Date()): Record<string, unknown> {
+  const m: Record<string, unknown> = {};
+  if (d.identidadValidada) {
+    m[MARCAS_VALIDACION.dni] = true;
+    m[MARCAS_VALIDACION.nombre] = true;
+  }
+  if (d.ruc) m[MARCAS_VALIDACION.ruc] = true;
+  if (typeof d.correoValido === "boolean") m[MARCAS_VALIDACION.correo] = d.correoValido;
+  if (typeof d.telefonoValido === "boolean") m[MARCAS_VALIDACION.telefono] = d.telefonoValido;
+  if (Object.keys(m).length) m[MARCAS_VALIDACION.fecha] = ahora.toISOString();
+  return m;
+}
+
+/** Escribe cada marca por separado (una que no existe no tumba a las demás) y registra lo que respondió Oracle. */
+async function escribirMarcas(partyNumber: string, d: DatosContacto): Promise<ResultadoMarca[]> {
+  const out: ResultadoMarca[] = [];
+  for (const [campo, valor] of Object.entries(marcasDe(d))) {
+    try {
+      await actualizarContactoOracle(partyNumber, { [campo]: valor });
+      out.push({ campo, valor, resultado: "escrito", respuesta: "OK" });
+    } catch (e) {
+      const err = traducirErrorOracle(mensaje(e), campo);
+      out.push({ campo, valor, resultado: "falló", respuesta: (err.original ?? mensaje(e)).slice(0, 400), motivo: err.motivo });
+    }
+  }
+  return out;
+}
 /** Fecha de nacimiento cuando el formulario no la trae (acuerdo: no hay otra). */
 export const FECHA_NACIMIENTO_POR_DEFECTO = "2000-01-01";
 /** Datos que en Oracle viven en la dirección principal del contacto: sin dirección no se pueden escribir sueltos. */
@@ -419,6 +472,8 @@ interface Escritura {
   errorEsencial: string | null;
   observaciones: string | null;
   cuentaCreada: boolean;
+  /** Marcas de validación: qué se intentó escribir y qué respondió Oracle. */
+  marcas: ResultadoMarca[];
 }
 
 /** Lee el contacto, arma el plan (con cuenta y listas) y escribe aislando fallas. */
@@ -441,7 +496,9 @@ async function escribirContacto(partyNumber: string, d: DatosContacto, creando: 
   const plan = planActualizarContacto(contacto, d, { listas, cuenta, creando });
 
   // La bandera del trigger viejo se apaga sola y primero: si fuera en un lote que falla, el trigger crearía leads.
-  if (plan.cambios.length && contacto.controlEloqua) {
+  // También antes de las marcas de validación: cualquier escritura en el contacto dispara ese trigger.
+  const hayMarcas = Object.keys(marcasDe(d)).length > 0;
+  if ((plan.cambios.length || hayMarcas) && contacto.controlEloqua) {
     try {
       await actualizarContactoOracle(partyNumber, CONTROL_TRIGGER);
       filasPrevias.push({ etiqueta: "Bandera del trigger viejo de Eloqua", valor: "false", resultado: "escrito", motivo: "estaba activa: se apagó antes de cambiar nada" });
@@ -449,7 +506,7 @@ async function escribirContacto(partyNumber: string, d: DatosContacto, creando: 
       const err = traducirErrorOracle(mensaje(e));
       filasPrevias.push({ etiqueta: "Bandera del trigger viejo de Eloqua", valor: "false", resultado: "falló", motivo: `no se pudo apagar, así que no se escribió nada (Oracle crearía leads): ${err.motivo}`, original: err.original, esencial: true });
       const filas = [...filasPrevias, ...plan.cambios.map((x): FilaCampo => ({ etiqueta: x.etiqueta, valor: x.mostrar, resultado: "no enviado", motivo: "no se escribió: la bandera del trigger viejo no se pudo apagar" })), ...plan.filas];
-      return { contacto, plan, filas, errorEsencial: `No se pudo apagar la bandera del trigger viejo de Eloqua: ${err.motivo}`, observaciones: null, cuentaCreada };
+      return { contacto, plan, filas, errorEsencial: `No se pudo apagar la bandera del trigger viejo de Eloqua: ${err.motivo}`, observaciones: null, cuentaCreada, marcas: [] };
     }
   }
 
@@ -460,6 +517,8 @@ async function escribirContacto(partyNumber: string, d: DatosContacto, creando: 
     if (f) f.motivo = `no existía una cuenta con ese RUC: se creó la ${cuenta.partyNumber}${f.motivo ? ` · ${f.motivo}` : ""}`;
   }
   const esencial = filas.find((f) => f.esencial && f.resultado === "falló");
+  // Marcas de validación: se intentan siempre (salvo que falte algo esencial del contacto) y se registra la respuesta.
+  const marcas = esencial ? [] : await escribirMarcas(partyNumber, d);
   return {
     contacto,
     plan,
@@ -467,6 +526,7 @@ async function escribirContacto(partyNumber: string, d: DatosContacto, creando: 
     errorEsencial: esencial ? `No se pudo guardar «${esencial.etiqueta}»: ${esencial.motivo}` : null,
     observaciones: resumenCampos(filas),
     cuentaCreada,
+    marcas,
   };
 }
 
@@ -479,7 +539,7 @@ const detalleEscritura = (e: Escritura) => ({
   correo_para_el_flujo: e.plan.correo || null,
   celular_para_el_flujo: e.plan.celular || null,
   enviado: e.plan.campos,
-  marcas: MARCAS_PENDIENTES,
+  marcas: e.marcas.length ? e.marcas : "Nada que marcar en esta solicitud (sin validaciones nuevas)",
 });
 
 export async function actualizarContacto(partyNumber: string, d: DatosContacto): Promise<{ evento: EventoPaso; salida: SalidaContacto }> {
