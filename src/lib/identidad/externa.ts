@@ -213,7 +213,7 @@ export interface PruebaFuente {
   detalle: string;
 }
 
-const cronometrar = async (fuente: string, fn: () => Promise<Omit<PruebaFuente, "fuente" | "ms">>): Promise<PruebaFuente> => {
+export const cronometrar = async (fuente: string, fn: () => Promise<Omit<PruebaFuente, "fuente" | "ms">>): Promise<PruebaFuente> => {
   const t0 = Date.now();
   try {
     const r = await fn();
@@ -230,29 +230,34 @@ const deFicha = (r: { ficha: FichaExterna | null } | { error: string }): Omit<Pr
       ? { resultado: "ENCONTRADO", nombre: r.ficha.nombre, detalle: "Respondió con el nombre." }
       : { resultado: "NO_ENCONTRADO", nombre: null, detalle: "Respondió que ese DNI no está." };
 
-/**
- * Consulta un DNI en cada fuente externa por separado, sin escribir la caché: la caché, eldni.com y (si `conApi`)
- * la API de pago con cada token por su lado, para ver cuáles responden y cuáles se quedaron sin cuota. Cada token
- * gasta una consulta.
- */
-export async function probarFuentesExternas(dni: string, conApi: boolean): Promise<PruebaFuente[]> {
-  const pruebas: Promise<PruebaFuente>[] = [
-    cronometrar("Caché de consultas externas (Supabase)", async () => {
+/** Las fuentes externas que se pueden probar: la caché, eldni.com y cada token de la API (sin mostrar el token). */
+export function fuentesExternas(): { id: string; nombre: string; detalle: string; pago: boolean }[] {
+  const tokens = tokensApi();
+  const api = process.env.DNI_API_URL && tokens.length;
+  return [
+    { id: "CACHE", nombre: "Caché de consultas externas (Supabase)", detalle: "DNIs ya consultados afuera. No gasta nada.", pago: false },
+    { id: "ELDNI", nombre: "eldni.com", detalle: "Página web gratuita, sin token. El flujo la usa solo si no hay API configurada.", pago: false },
+    ...(api
+      ? tokens.map((t, i) => ({ id: `API:${i}`, nombre: `${nombreProveedor()} · token ${i + 1} (…${t.slice(-4)})`, detalle: "API con token. Gasta 1 consulta de su cuota.", pago: true }))
+      : [{ id: "API", nombre: `${nombreProveedor()} (API con token)`, detalle: "No configurada: faltan DNI_API_URL o DNI_API_TOKEN.", pago: true }]),
+  ];
+}
+
+/** Prueba una fuente externa por su id (`CACHE`, `ELDNI`, `API:n`), sin escribir la caché. */
+export async function probarFuenteExterna(id: string, dni: string): Promise<PruebaFuente> {
+  const fuente = fuentesExternas().find((f) => f.id === id);
+  if (!fuente) return { fuente: id, resultado: "ERROR", nombre: null, ms: 0, detalle: "Fuente desconocida." };
+  if (id === "CACHE") {
+    return cronometrar(fuente.nombre, async () => {
       const c = await leerCache(dni);
       if (!c) return { resultado: "NO_ENCONTRADO", nombre: null, detalle: "Ese DNI no se ha consultado afuera antes (o el «no existe» venció a los 90 días)." };
       return c.encontrado && c.ficha
         ? { resultado: "ENCONTRADO", nombre: c.ficha.nombre, detalle: `Guardado desde ${c.fuente} el ${c.verificado_en.slice(0, 10)}.` }
         : { resultado: "NO_ENCONTRADO", nombre: null, detalle: `Guardado como «no existe» desde ${c.fuente} el ${c.verificado_en.slice(0, 10)}.` };
-    }),
-    cronometrar("eldni.com (página web, sin token)", async () => deFicha(await consultarEldni(dni))),
-  ];
-  const tokens = tokensApi();
-  if (!process.env.DNI_API_URL || !tokens.length) {
-    pruebas.push(Promise.resolve({ fuente: `${nombreProveedor()} (API con token)`, resultado: "NO_CONFIGURADA", nombre: null, ms: 0, detalle: "Faltan DNI_API_URL o DNI_API_TOKEN en las variables de entorno." }));
-  } else if (!conApi) {
-    pruebas.push(Promise.resolve({ fuente: `${nombreProveedor()} (API con token)`, resultado: "NO_CONFIGURADA", nombre: null, ms: 0, detalle: `Configurada con ${tokens.length} token(s); no se probó (marca «Probar también la API de pago»).` }));
-  } else {
-    tokens.forEach((t, i) => pruebas.push(cronometrar(`${nombreProveedor()} · token ${i + 1} (…${t.slice(-4)})`, async () => deFicha(await consultarApi(dni, [t])))));
+    });
   }
-  return Promise.all(pruebas);
+  if (id === "ELDNI") return cronometrar(fuente.nombre, async () => deFicha(await consultarEldni(dni)));
+  if (id === "API") return { fuente: fuente.nombre, resultado: "NO_CONFIGURADA", nombre: null, ms: 0, detalle: fuente.detalle };
+  const token = tokensApi()[Number(id.slice(4))];
+  return cronometrar(fuente.nombre, async () => deFicha(await consultarApi(dni, [token])));
 }

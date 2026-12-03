@@ -3,7 +3,7 @@
 import { headers } from "next/headers";
 import { requireUser } from "@/components/data-table/createTableActions";
 import { buscarDni, buscarRuc, leerManifest, type ManifestPadron } from "@/lib/identidad/padron";
-import { probarFuentesExternas, type PruebaFuente } from "@/lib/identidad/externa";
+import { cronometrar, fuentesExternas, probarFuenteExterna, type PruebaFuente } from "@/lib/identidad/externa";
 import { dniValido, rucValido } from "@/lib/identidad/texto";
 import {
   estadoSincronizacion,
@@ -104,6 +104,26 @@ export async function revisarPadronSunat(): Promise<RevisionSunat> {
 
 /* ── Fuentes de DNI / RUC ────────────────────────────────────────────────── */
 
+export interface Fuente {
+  id: string;
+  nombre: string;
+  detalle: string;
+  /** Gasta cuota de un servicio de pago. */
+  pago: boolean;
+  /** Qué documento acepta: las externas solo resuelven DNI; la descarga de SUNAT no usa el documento. */
+  acepta: "DNI" | "DNI_RUC" | "NINGUNO";
+}
+
+/** Las fuentes que se pueden probar, en el orden en que el flujo las usa. */
+export async function fuentesDisponibles(): Promise<Fuente[]> {
+  await requireUser();
+  return [
+    { id: "PADRON", nombre: "Padrón de SUNAT (Supabase)", detalle: "La copia del padrón. Es lo primero que consulta el flujo, para DNI y RUC.", pago: false, acepta: "DNI_RUC" },
+    ...fuentesExternas().map((f) => ({ ...f, acepta: "DNI" as const })),
+    { id: "SUNAT", nombre: "Descarga del padrón de SUNAT", detalle: "Si el servidor llega al zip de SUNAT (lo que usa «Actualizar padrón»). Solo pide las cabeceras.", pago: false, acepta: "NINGUNO" },
+  ];
+}
+
 export interface ResultadoFuentes {
   documento: string;
   tipo: "DNI" | "RUC";
@@ -112,43 +132,54 @@ export interface ResultadoFuentes {
 }
 
 /**
- * Prueba un DNI o un RUC en cada fuente por separado, desde el servidor donde corre la plataforma (en Vercel, lo
- * que de verdad funciona en producción). No escribe nada; con `conApi` gasta una consulta por token.
+ * Prueba un DNI o un RUC solo en las fuentes elegidas, desde el servidor donde corre la plataforma (en Vercel, lo que
+ * de verdad funciona en producción). No escribe nada; cada token de la API gasta una consulta.
  */
-export async function probarFuentes(documento: string, conApi: boolean): Promise<ResultadoFuentes> {
+export async function probarFuentes(documento: string, ids: string[]): Promise<ResultadoFuentes> {
   await requireUser();
   const crudo = documento.replace(/\D/g, "");
-  const esRuc = crudo.length === 11;
-  if (esRuc) {
-    const ruc = rucValido(crudo);
-    const t0 = Date.now();
-    const padron: PruebaFuente = await buscarRuc(crudo)
-      .then((f): PruebaFuente =>
-        f
-          ? { fuente: "Padrón de SUNAT (Supabase)", resultado: "ENCONTRADO", nombre: f.razonSocial, ms: Date.now() - t0, detalle: `${f.tipo === "PERSONA" ? "Persona natural (RUC 10)" : "Empresa"} · estado ${f.estado ?? "—"} · condición ${f.condicion ?? "—"}` }
-          : { fuente: "Padrón de SUNAT (Supabase)", resultado: "NO_ENCONTRADO", nombre: null, ms: Date.now() - t0, detalle: ruc ? "No está en el padrón cargado." : "No es un RUC válido (11 dígitos con dígito verificador correcto)." },
-      )
-      .catch((e): PruebaFuente => ({ fuente: "Padrón de SUNAT (Supabase)", resultado: "ERROR", nombre: null, ms: Date.now() - t0, detalle: mensaje(e) }));
-    return { documento: crudo, tipo: "RUC", pruebas: [padron, await pruebaDescargaSunat()] };
-  }
-  const dni = dniValido(crudo);
-  if (!dni) return { documento: crudo, tipo: "DNI", pruebas: [], error: "Escribe un DNI (5 a 8 dígitos) o un RUC (11 dígitos)." };
-  const t0 = Date.now();
-  const padron = buscarDni(dni)
-    .then((f): PruebaFuente =>
-      f
-        ? { fuente: "Padrón de SUNAT (Supabase)", resultado: "ENCONTRADO", nombre: f.nombre, ms: Date.now() - t0, detalle: `Tiene RUC 10 · estado ${f.estado ?? "—"} · condición ${f.condicion ?? "—"}` }
-        : { fuente: "Padrón de SUNAT (Supabase)", resultado: "NO_ENCONTRADO", nombre: null, ms: Date.now() - t0, detalle: "No está: nunca sacó RUC. El flujo lo busca en las fuentes externas." },
-    )
-    .catch((e): PruebaFuente => ({ fuente: "Padrón de SUNAT (Supabase)", resultado: "ERROR", nombre: null, ms: Date.now() - t0, detalle: mensaje(e) }));
-  const [p, externas, sunat] = await Promise.all([padron, probarFuentesExternas(dni, conApi), pruebaDescargaSunat()]);
-  return { documento: dni, tipo: "DNI", pruebas: [p, ...externas, sunat] };
+  const tipo = crudo.length === 11 ? "RUC" : "DNI";
+  if (!ids.length) return { documento: crudo, tipo, pruebas: [], error: "Marca al menos una fuente." };
+  const soloSunat = ids.every((id) => id === "SUNAT");
+  const dni = tipo === "DNI" ? dniValido(crudo) : null;
+  if (!soloSunat && tipo === "DNI" && !dni) return { documento: crudo, tipo, pruebas: [], error: "Escribe un DNI (5 a 8 dígitos) o un RUC (11 dígitos)." };
+
+  const fuentes = await fuentesDisponibles();
+  const pruebas = await Promise.all(
+    ids.map(async (id): Promise<PruebaFuente> => {
+      const f = fuentes.find((x) => x.id === id);
+      if (!f) return { fuente: id, resultado: "ERROR", nombre: null, ms: 0, detalle: "Fuente desconocida." };
+      if (id === "SUNAT") return pruebaDescargaSunat();
+      if (tipo === "RUC" && f.acepta === "DNI") return { fuente: f.nombre, resultado: "NO_CONFIGURADA", nombre: null, ms: 0, detalle: "Esta fuente solo busca DNI." };
+      if (id === "PADRON") return tipo === "RUC" ? pruebaPadronRuc(crudo) : pruebaPadronDni(dni!);
+      return probarFuenteExterna(id, dni!);
+    }),
+  );
+  return { documento: tipo === "DNI" && dni ? dni : crudo, tipo, pruebas };
 }
+
+const PADRON = "Padrón de SUNAT (Supabase)";
+
+const pruebaPadronDni = (dni: string) =>
+  cronometrar(PADRON, async () => {
+    const f = await buscarDni(dni);
+    return f
+      ? { resultado: "ENCONTRADO", nombre: f.nombre, detalle: `Tiene RUC 10 · estado ${f.estado ?? "—"} · condición ${f.condicion ?? "—"}` }
+      : { resultado: "NO_ENCONTRADO", nombre: null, detalle: "No está: nunca sacó RUC. El flujo lo busca en las fuentes externas." };
+  });
+
+const pruebaPadronRuc = (ruc: string) =>
+  cronometrar(PADRON, async () => {
+    const f = await buscarRuc(ruc);
+    return f
+      ? { resultado: "ENCONTRADO", nombre: f.razonSocial, detalle: `${f.tipo === "PERSONA" ? "Persona natural (RUC 10)" : "Empresa"} · estado ${f.estado ?? "—"} · condición ${f.condicion ?? "—"}` }
+      : { resultado: "NO_ENCONTRADO", nombre: null, detalle: rucValido(ruc) ? "No está en el padrón cargado." : "No es un RUC válido (11 dígitos con dígito verificador correcto)." };
+  });
 
 async function pruebaDescargaSunat(): Promise<PruebaFuente> {
   const r = await revisarSunat();
   return {
-    fuente: "Descarga del padrón de SUNAT (para actualizarlo)",
+    fuente: "Descarga del padrón de SUNAT",
     resultado: r.ok ? "ENCONTRADO" : "ERROR",
     nombre: null,
     ms: r.ms,
