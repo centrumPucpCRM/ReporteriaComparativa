@@ -88,6 +88,7 @@ export function porqueCliente(motivo: MotivoCorreccion, detalle: Record<string, 
       : `No encontramos el RUC ${ruc} en SUNAT. Revisa que esté bien escrito.`;
   }
   const dni = String(d.dni ?? d.documento ?? "").trim();
+  if (d.falta_dni || !dni) return "No registraste tu número de DNI. Escríbelo junto con tu nombre, tal como aparecen en tu documento.";
   if (d.dni_existe === false) return `No encontramos el DNI ${dni} en el registro de identidad. Revisa que esté bien escrito.`;
   if (d.valido === false && /DNI peruano/.test(String(d.motivo ?? ""))) return `El número ${dni} no es un DNI peruano válido (debe tener 8 dígitos).`;
   const registrado = String(d.nombre_registrado ?? "").trim();

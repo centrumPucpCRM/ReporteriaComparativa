@@ -164,10 +164,18 @@ export async function validarEntrada(payload: Record<string, unknown>): Promise<
   const crudo = campoPayload(payload, "dni");
   const dni = crudo ? normalizarDni(crudo).toUpperCase() : "";
   const programas = [...new Set(campoPayload(payload, "CTRSalesPrograma_c").split("::").map((p) => p.trim()).filter(Boolean))];
-  const faltan = [...(dni ? [] : ["dni"]), ...(programas.length ? [] : ["CTRSalesPrograma_c"])];
-  const base: Record<string, unknown> = { dni_recibido: crudo || null, dni_normalizado: dni || null, programas, n_programas: programas.length };
+  // Sin DNI no se descarta (sería perder el lead): sigue y Validar DNI lo busca por el nombre; si no lo encuentra, se le
+  // pide al cliente con el correo de corrección (03/12/2026). Lo único obligatorio es el programa.
+  const faltan = programas.length ? [] : ["CTRSalesPrograma_c"];
+  const base: Record<string, unknown> = {
+    dni_recibido: crudo || null,
+    dni_normalizado: dni || null,
+    programas,
+    n_programas: programas.length,
+    ...(dni ? {} : { sin_dni: "No trae DNI: se buscará por su nombre en Validar DNI" }),
+  };
   if (faltan.length) {
-    const motivo = `Falta ${faltan.map((f) => (f === "dni" ? "el DNI (dni)" : "el programa (CTRSalesPrograma_c)")).join(" y ")}`;
+    const motivo = "Falta el programa (CTRSalesPrograma_c)";
     return {
       eventos: [{ paso: "VALIDAR", resultado: "ERROR", duracion_ms: Date.now() - t0, detalle: { ...base, faltan, motivo, error_tipo: "VALIDACION" } }],
       salida: { ok: false, tipo: "FALTAN", motivo, faltan },
@@ -239,6 +247,9 @@ export function umbralDni(configurado?: number | null): { valor: number; porDefe
 /** VALIDAR_DNI: padrón de SUNAT y, si no está, la fuente externa; el nombre tiene que coincidir ≥80%. */
 export function pasoValidarDni(eventos: EventoPaso[], documento: string, nombreLead: string) {
   return correr(eventos, "VALIDAR_DNI", async () => {
+    if (!documento.replace(/\D/g, "")) {
+      return { detalle: { documento: "", valido: false, falta_dni: true, motivo: "No registró su DNI: se busca por su nombre" }, valor: null };
+    }
     const dni = dniValido(documento);
     if (!dni) {
       return { detalle: { documento, valido: false, motivo: "No es un DNI peruano (8 dígitos)" }, valor: null };
@@ -300,7 +311,9 @@ export function pasoValidarDni(eventos: EventoPaso[], documento: string, nombreL
 export function pasoDocumentoExtranjero(eventos: EventoPaso[], crudo: string) {
   const documento = crudo.trim().toUpperCase();
   const digitos = documento.replace(/\D/g, "").length;
-  const peruano = !!dniValido(documento);
+  // Sin documento no es extranjero: se busca a la persona por su nombre, como a un DNI que no existe.
+  const sinDocumento = digitos === 0;
+  const peruano = sinDocumento || !!dniValido(documento);
   anotar(eventos, {
     paso: "DNI_EXTRANJERO_ORACLE",
     resultado: "OK",
@@ -310,6 +323,7 @@ export function pasoDocumentoExtranjero(eventos: EventoPaso[], crudo: string) {
       digitos,
       dni_peruano: peruano,
       extranjero: !peruano,
+      ...(sinDocumento ? { sin_documento: true, motivo: "No registró documento: se busca por su nombre" } : {}),
       ...(peruano ? {} : { motivo: "No es un DNI peruano (8 dígitos)", se_salta_la_regla: true }),
     },
   });
@@ -433,7 +447,9 @@ export async function validarDni(lead: LeadIdentidad, umbral?: number | null): P
   }
 
   // NOTIFICAR_DNI: lo envía el worker.
-  const motivo = String((eventos[0].detalle.motivo as string | undefined) ?? "El DNI no pasó la validación");
+  const motivo = eventos[0].detalle.falta_dni
+    ? "No registró su DNI y nadie con su nombre está en Oracle"
+    : String((eventos[0].detalle.motivo as string | undefined) ?? "El DNI no pasó la validación");
   anotar(eventos, { paso: "NOTIFICAR_DNI", resultado: "OMITIDO", duracion_ms: 0, detalle: { motivo: NOTIFICACION_PENDIENTE } });
   return { eventos, salida: { estado: "NO_PASA", motivo } };
 }
