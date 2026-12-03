@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { detalleAvance, detenida, porcentaje, type SincronizacionPadron } from "@/lib/identidad/padron-sync";
-import { actualizarPadron, cancelarPadron, leerPanelPadron, pausarPadron, reanudarPadron, type PanelPadron as Panel } from "./actions";
+import { actualizarPadron, cambiarCronDiario, cancelarPadron, leerPanelPadron, pausarPadron, reanudarPadron, type PanelPadron as Panel } from "./actions";
 
 const fecha = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString("es-PE", { timeZone: "America/Lima", dateStyle: "medium", timeStyle: "short" }) : "—");
 const miles = (n: number | undefined) => (n == null ? "—" : n.toLocaleString("es-PE"));
@@ -13,8 +13,8 @@ const duracion = (desde: string, hasta: string | null) => {
 
 const ESTILO: Record<string, { texto: string; clase: string; barra: string }> = {
   EN_CURSO: { texto: "Actualizando", clase: "bg-blue-100 text-blue-800", barra: "bg-blue-600" },
-  PAUSANDO: { texto: "Pausando al terminar el tramo", clase: "bg-amber-100 text-amber-800", barra: "bg-amber-500" },
-  DETENIDA: { texto: "Detenida (sin noticias hace más de 15 min)", clase: "bg-amber-100 text-amber-800", barra: "bg-amber-500" },
+  PAUSANDO: { texto: "Pausando al terminar el paso en curso", clase: "bg-amber-100 text-amber-800", barra: "bg-amber-500" },
+  DETENIDA: { texto: "Detenida (sin noticias hace más de 10 min)", clase: "bg-amber-100 text-amber-800", barra: "bg-amber-500" },
   PAUSADO: { texto: "En pausa", clase: "bg-amber-100 text-amber-800", barra: "bg-amber-500" },
   COMPLETADO: { texto: "Completada", clase: "bg-green-100 text-green-800", barra: "bg-green-600" },
   ERROR: { texto: "Con error", clase: "bg-red-100 text-red-800", barra: "bg-red-500" },
@@ -104,6 +104,32 @@ export default function PanelPadron({ inicial }: { inicial: Panel }) {
           </div>
         </div>
 
+        {/* Sincronización diaria (flag del cron) */}
+        <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3">
+          <input
+            type="checkbox"
+            className="mt-0.5 h-5 w-5 accent-violet-600"
+            checked={panel.config.cronDiario}
+            disabled={ocupado}
+            onChange={(e) => {
+              const activo = e.target.checked;
+              accion(
+                () => cambiarCronDiario(activo),
+                activo ? undefined : "¿Desactivar la sincronización diaria? El padrón solo se actualizará cuando pulses el botón.",
+              );
+            }}
+          />
+          <span className="text-sm">
+            <span className="font-semibold text-gray-900">Sincronizar cada día a las 5:00</span>
+            <span className="block text-gray-600">
+              {panel.config.cronDiario
+                ? "Activado: cada mañana revisa si SUNAT publicó un padrón nuevo y, si lo hay, lo carga solo."
+                : "Desactivado: el cron no hace nada; el padrón solo se actualiza con el botón «Actualizar padrón ahora»."}
+              {panel.config.cambiadoPor && ` Último cambio: ${panel.config.cambiadoPor}, ${fecha(panel.config.cambiadoEn)}.`}
+            </span>
+          </span>
+        </label>
+
         {error && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
 
         {!s ? (
@@ -128,30 +154,39 @@ export default function PanelPadron({ inicial }: { inicial: Panel }) {
               </div>
             </div>
 
-            {/* Tramos */}
-            <div className="flex flex-wrap gap-1.5">
-              {Array.from({ length: s.totalTramos }, (_, i) => {
-                const hecho = s.tramosHechos.includes(i);
-                const actual = s.actual?.tramo === i && !hecho && activa;
-                return (
-                  <span
-                    key={i}
-                    title={`Tramo ${i + 1}`}
-                    className={`flex h-7 w-7 items-center justify-center rounded-md text-xs font-semibold ${hecho ? "bg-green-600 text-white" : actual ? "animate-pulse bg-blue-600 text-white" : "bg-gray-100 text-gray-500"}`}
-                  >
-                    {i + 1}
-                  </span>
-                );
-              })}
-            </div>
+            {/* Pasos de las dos etapas */}
+            {(
+              [
+                ["Etapa 1 · DNI y RUC", "REPARTIR", s.repartidos],
+                ["Etapa 2 · índices de nombres y empresas", "JUNTAR", s.juntados],
+              ] as const
+            ).map(([titulo, etapa, hechos]) => (
+              <div key={etapa}>
+                <div className="mb-1 text-xs font-medium text-gray-500">{titulo}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {Array.from({ length: s.totalTramos }, (_, i) => {
+                    const hecho = hechos.includes(i);
+                    const actual = activa && s.actual?.etapa === etapa && s.actual.tramo === i && !hecho;
+                    return (
+                      <span
+                        key={i}
+                        title={`${titulo}, parte ${i + 1}`}
+                        className={`flex h-7 w-7 items-center justify-center rounded-md text-xs font-semibold ${hecho ? "bg-green-600 text-white" : actual ? "animate-pulse bg-blue-600 text-white" : "bg-gray-100 text-gray-500"}`}
+                      >
+                        {i + 1}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
 
             {s.error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{s.error}</p>}
 
             <p className="text-xs text-gray-500">
-              Versión de SUNAT que se está cargando: {fecha(s.fechaFuente)}. Mientras avanza, la validación sigue funcionando: cada archivo se reemplaza
-              entero y la fecha del padrón cambia recién al terminar los {s.totalTramos} tramos.
-              {s.bitacora.length > 0 &&
-                ` Cada tramo tarda unos ${Math.round(s.bitacora.reduce((a, b) => a + b.segundos, 0) / s.bitacora.length / 60)} min.`}
+              Versión de SUNAT que se está cargando: {fecha(s.fechaFuente)}. Son {2 * s.totalTramos} pasos cortos (menos de 5 min cada uno, el tope de
+              Vercel). Mientras avanza, la validación sigue funcionando: cada archivo se reemplaza entero y la fecha del padrón cambia recién al terminar.
+              {s.bitacora.length > 0 && ` Cada paso está tardando unos ${Math.round(s.bitacora.reduce((a, b) => a + b.segundos, 0) / s.bitacora.length)} s.`}
             </p>
           </div>
         )}

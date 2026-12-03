@@ -1,7 +1,10 @@
 /**
- * Carga del padrón reducido del RUC de SUNAT por tramos, para que corra en Vercel (sin disco y con tope de tiempo
- * por función). Es la misma lógica de `scripts/identidad/ingestar.ts`, pero cada tramo lee el zip completo al vuelo
- * y se queda solo con los archivos que le tocan: `Number(shard) % TRAMOS === tramo`, en los cuatro prefijos.
+ * Carga del padrón reducido del RUC de SUNAT por tramos, para que corra en Vercel (sin disco y con menos de 300 s
+ * por función, el tope del plan Hobby). Misma lógica de `scripts/identidad/ingestar.ts`, en dos etapas:
+ *  1. repartir (TRAMOS pasos): cada uno lee el zip al vuelo y procesa solo su cubeta de RUC; sube completos sus
+ *     archivos `dni/` y `ruc/` y deja las líneas de `nombres/` y `empresas/` en intermedios por tramo de destino.
+ *  2. juntar (TRAMOS pasos): cada uno arma sus archivos `nombres/` y `empresas/` con los intermedios de todas las
+ *     cubetas. Un archivo pertenece al tramo `Number(shard) % TRAMOS`.
  *
  * Puro salvo `node:zlib`: no toca Supabase ni la red (eso está en `sincronizar-padron.ts`). El formato de cada
  * línea es exactamente el del script, así que `padron.ts` lee igual lo que suba cualquiera de los dos.
@@ -10,7 +13,7 @@ import { createInflateRaw, gzipSync } from "node:zlib";
 import { clavesIndiceEmpresa, clavesIndicePersona, shardDni, shardEmpresa, shardNombre, shardRuc } from "./texto";
 
 export const URL_PADRON = "https://www2.sunat.gob.pe/padron_reducido_ruc.zip";
-/** Cuántas partes: cada una lee el zip entero (~400 MB) y guarda 1/TRAMOS de los ~8.100 archivos. */
+/** Cubetas de la etapa 1 y tramos de la etapa 2. */
 export const TRAMOS = 16;
 export const PREFIJOS = ["dni", "ruc", "nombres", "empresas"] as const;
 
@@ -30,8 +33,6 @@ export interface Catalogo {
   condiciones: string[];
 }
 
-export const enTramo = (shard: string, tramo: number, total = TRAMOS) => Number(shard) % total === tramo;
-
 const VACIOS = new Set(["-", "--", "NO DISPONIBLE", "SIN DATO", ""]);
 export function limpio(v: string | undefined): string {
   const s = String(v ?? "").replace(/\s+/g, " ").trim();
@@ -47,29 +48,40 @@ export function inicioDeflate(cab: Buffer): number {
   return 30 + cab.readUInt16LE(26) + cab.readUInt16LE(28);
 }
 
-export interface ResultadoTramo {
-  /** `dni/123` → líneas sin ordenar (pueden repetirse; `comprimir` las limpia). */
-  archivos: Map<string, string[]>;
+export interface ResultadoReparto {
+  /** Archivos `dni/…` y `ruc/…` completos de esta cubeta (sus shards caen enteros en ella). */
+  finales: Map<string, string[]>;
+  /** Por tramo de destino (shard % TRAMOS): líneas «archivo\tlínea» de `nombres/…` y `empresas/…`. */
+  intermedios: Map<number, string[]>;
   conteos: Conteos;
 }
 
 /**
- * Lee el zip completo (en el orden en que llega) y arma los archivos del tramo. `catalogo` se modifica: si aparece
- * un estado o condición nuevo se agrega al final. `alLeer` recibe los bytes del zip leídos hasta ahora.
+ * Etapa 1 · repartir: lee el zip completo (en el orden en que llega) pero procesa a fondo solo las líneas de su
+ * cubeta: las de RUC cuyos dígitos 8 a 10 (el shard de `dni/` y `ruc/`) dan `% total === cubeta`. Descomprimir y
+ * recorrer todo toma ~13 s; el trabajo pesado (nombres, catálogos, claves del índice) es 1/total.
+ * `catalogo` se modifica: si aparece un estado o condición nuevo se agrega al final.
  */
-export async function leerTramo(
+export async function repartir(
   zip: AsyncIterable<Uint8Array>,
-  tramo: number,
+  cubeta: number,
   catalogo: Catalogo,
   alLeer?: (bytes: number) => void,
   total = TRAMOS,
-): Promise<ResultadoTramo> {
-  const archivos = new Map<string, string[]>();
+): Promise<ResultadoReparto> {
+  const finales = new Map<string, string[]>();
+  const intermedios = new Map<number, string[]>();
   const c = conteosVacios();
-  const agregar = (archivo: string, linea: string) => {
-    const b = archivos.get(archivo);
+  const final = (archivo: string, linea: string) => {
+    const b = finales.get(archivo);
     if (b) b.push(linea);
-    else archivos.set(archivo, [linea]);
+    else finales.set(archivo, [linea]);
+  };
+  const intermedio = (shard: string, archivo: string, linea: string) => {
+    const t = Number(shard) % total;
+    const b = intermedios.get(t);
+    if (b) b.push(`${archivo}\t${linea}`);
+    else intermedios.set(t, [`${archivo}\t${linea}`]);
   };
   const idx = (cat: string[], v: string | undefined) => {
     const t = limpio(v);
@@ -77,40 +89,36 @@ export async function leerTramo(
     const i = cat.indexOf(t);
     return i >= 0 ? i : cat.push(t) - 1;
   };
+  const digito = (b: number) => (b >= 48 && b <= 57 ? b - 48 : NaN);
 
-  const procesar = (buf: Buffer) => {
+  const procesar = (buf: Buffer, ini: number, fin: number) => {
     c.lineas++;
     if (c.lineas === 1) return; // cabecera
-    if (buf.indexOf(0x7c) !== 11) return;
-    const p = buf.toString("latin1").split("|"); // el padrón reducido viene en latin-1
+    if (fin - ini < 12 || buf[ini + 11] !== 0x7c) return;
+    // Cubeta por bytes, sin convertir la línea: así las 15/16 ajenas cuestan casi nada.
+    const sh = digito(buf[ini + 7]) * 100 + digito(buf[ini + 8]) * 10 + digito(buf[ini + 9]);
+    if (!(sh % total === cubeta)) return;
+    const p = buf.toString("latin1", ini, fin).split("|"); // el padrón reducido viene en latin-1
     const ruc = p[0];
     if (!/^\d{11}$/.test(ruc)) return void c.malFormadas++;
     const nombre = limpio(p[1]);
     if (!nombre) return void c.malFormadas++;
     if (ruc.startsWith("10")) {
       const dni = ruc.slice(2, 10);
-      const sd = shardDni(dni);
-      if (enTramo(sd, tramo, total)) {
-        agregar(`dni/${sd}`, `${dni}|${nombre}|${idx(catalogo.estados, p[2])}|${idx(catalogo.condiciones, p[3])}`);
-        c.dni++;
-      }
+      final(`dni/${shardDni(dni)}`, `${dni}|${nombre}|${idx(catalogo.estados, p[2])}|${idx(catalogo.condiciones, p[3])}`);
+      c.dni++;
       for (const clave of clavesIndicePersona(nombre)) {
         const sn = shardNombre(clave);
-        if (!enTramo(sn, tramo, total)) continue;
-        agregar(`nombres/${sn}`, `${dni}|${nombre}`);
+        intermedio(sn, `n${sn}`, `${dni}|${nombre}`);
         c.nombres++;
       }
     } else {
-      const sr = shardRuc(ruc);
-      if (enTramo(sr, tramo, total)) {
-        agregar(`ruc/${sr}`, `${ruc}|${nombre}|${idx(catalogo.estados, p[2])}|${idx(catalogo.condiciones, p[3])}`);
-        c.ruc++;
-      }
+      final(`ruc/${shardRuc(ruc)}`, `${ruc}|${nombre}|${idx(catalogo.estados, p[2])}|${idx(catalogo.condiciones, p[3])}`);
+      c.ruc++;
       if (ruc.startsWith("20")) {
         for (const palabra of clavesIndiceEmpresa(nombre)) {
           const se = shardEmpresa(palabra);
-          if (!enTramo(se, tramo, total)) continue;
-          agregar(`empresas/${se}`, `${ruc}|${nombre}`);
+          intermedio(se, `e${se}`, `${ruc}|${nombre}`);
           c.empresas++;
         }
       }
@@ -126,7 +134,7 @@ export async function leerTramo(
     while ((nl = buf.indexOf(0x0a, ini)) !== -1) {
       let fin = nl;
       if (fin > ini && buf[fin - 1] === 0x0d) fin--;
-      procesar(buf.subarray(ini, fin));
+      procesar(buf, ini, fin);
       ini = nl + 1;
     }
     resto = Buffer.from(buf.subarray(ini));
@@ -158,8 +166,23 @@ export async function leerTramo(
   if (cabecera) throw new Error("El zip de SUNAT llegó vacío o cortado");
   inflate.end();
   await terminado;
-  if (resto.length) procesar(resto);
-  return { archivos, conteos: c };
+  if (resto.length) procesar(resto, 0, resto.length);
+  return { finales, intermedios, conteos: c };
+}
+
+/** Etapa 2 · juntar: las líneas «archivo\tlínea» de todas las cubetas para un tramo → archivo → líneas. */
+export function juntar(lineas: Iterable<string>): Map<string, string[]> {
+  const archivos = new Map<string, string[]>();
+  for (const l of lineas) {
+    const tab = l.indexOf("\t");
+    if (tab < 0) continue;
+    const clave = l.slice(0, tab);
+    const archivo = `${clave[0] === "n" ? "nombres" : "empresas"}/${clave.slice(1)}`;
+    const b = archivos.get(archivo);
+    if (b) b.push(l.slice(tab + 1));
+    else archivos.set(archivo, [l.slice(tab + 1)]);
+  }
+  return archivos;
 }
 
 /** Ordenadas, sin repetidos (una persona puede caer dos veces en un shard de nombres) y en gzip, como el script. */

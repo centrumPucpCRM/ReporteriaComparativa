@@ -1,7 +1,8 @@
 /**
- * Actualiza el padrón de SUNAT desde Vercel, por tramos (server-only). Lo lanzan el botón de la plataforma y el
- * cron diario. Cada tramo es una ejecución de `POST /api/identidad/padron/paso`: lee el zip de SUNAT al vuelo,
- * sube sus ~510 archivos y lanza el siguiente. El estado vive en Storage (`sync/padron.json`, solo lo escribe el
+ * Actualiza el padrón de SUNAT desde Vercel, por pasos de menos de 300 s (server-only; tope de Vercel Hobby). Lo
+ * lanzan el botón de la plataforma y el cron diario. Cada paso es una ejecución de `POST /api/identidad/padron/paso`
+ * y lanza el siguiente: 16 de la etapa 1 (repartir: leer el zip al vuelo, subir `dni/` y `ruc/` de su cubeta y dejar
+ * intermedios en `sync/tmp/`), 16 de la etapa 2 (juntar: armar y subir `nombres/` y `empresas/`) y publicar. El estado vive en Storage (`sync/padron.json`, solo lo escribe el
  * paso en curso o una acción cuando no hay paso corriendo) y las órdenes del usuario en `sync/control.json`
  * (pausar / cancelar), así un latido del paso nunca pisa una orden.
  *
@@ -9,13 +10,19 @@
  * El manifest (fecha y catálogos) se publica al final.
  */
 import { createHmac } from "node:crypto";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { BUCKET_IDENTIDAD, leerManifest } from "./padron";
-import { TRAMOS, URL_PADRON, armarManifest, comprimir, conteosVacios, leerTramo } from "./padron-tramos";
-import { detenida, type SincronizacionPadron } from "./padron-sync";
+import { TRAMOS, URL_PADRON, armarManifest, comprimir, conteosVacios, juntar, repartir } from "./padron-tramos";
+import { detenida, type Etapa, type SincronizacionPadron } from "./padron-sync";
 
 const RUTA_ESTADO = "sync/padron.json";
 const RUTA_CONTROL = "sync/control.json";
+/** Configuración que se cambia desde la pantalla: si el cron diario actualiza o no. */
+const RUTA_CONFIG = "sync/config.json";
+/** Intermedios de la etapa 1 para la 2: `sync/tmp/b03-t11.txt.gz` = lo de la cubeta 3 para el tramo 11. */
+const DIR_TMP = "sync/tmp";
+const rutaTmp = (cubeta: number, tramo: number) => `${DIR_TMP}/b${String(cubeta).padStart(2, "0")}-t${String(tramo).padStart(2, "0")}.txt.gz`;
 const CONCURRENCIA = 16;
 const LATIDO_MS = 5_000;
 
@@ -107,7 +114,8 @@ export async function iniciarSincronizacion(origen: "manual" | "cron", por: stri
     estado: "EN_CURSO",
     pausaSolicitada: false,
     totalTramos: TRAMOS,
-    tramosHechos: [],
+    repartidos: [],
+    juntados: [],
     actual: null,
     fechaFuente: sunat.fecha,
     // Solo se agregan valores al final: los índices de los archivos que aún no se reemplazan siguen valiendo.
@@ -122,11 +130,19 @@ export async function iniciarSincronizacion(origen: "manual" | "cron", por: stri
     bitacora: [],
   };
   await storage().remove([RUTA_CONTROL]);
+  await borrarTmp();
   await guardar(s);
   return s;
 }
 
-/** Pausar o cancelar: si hay un tramo corriendo, termina y la orden se aplica antes del siguiente. */
+/** Borra los intermedios que quedaron (de esta o de una actualización anterior que no terminó). */
+async function borrarTmp(): Promise<void> {
+  const { data } = await storage().list(DIR_TMP, { limit: 1000 });
+  const rutas = (data ?? []).filter((f) => f.name.endsWith(".gz")).map((f) => `${DIR_TMP}/${f.name}`);
+  for (let i = 0; i < rutas.length; i += 100) await storage().remove(rutas.slice(i, i + 100));
+}
+
+/** Pausar o cancelar: si hay un paso corriendo, termina y la orden se aplica antes del siguiente. */
 export async function ordenar(orden: "PAUSAR" | "CANCELAR", por: string | null): Promise<SincronizacionPadron | null> {
   const s = await leerSincronizacion();
   if (!s) throw new Error("No hay ninguna actualización del padrón.");
@@ -162,7 +178,7 @@ export async function estadoSincronizacion(): Promise<SincronizacionPadron | nul
 
 /* ── Un paso ─────────────────────────────────────────────────────────────── */
 
-/** Corre un tramo (o publica si ya están todos). "SEGUIR" = quien llama debe lanzar el siguiente paso. */
+/** Corre el siguiente paso (repartir, juntar o publicar). "SEGUIR" = quien llama debe lanzar el siguiente. */
 export async function ejecutarPaso(): Promise<"SEGUIR" | "FIN"> {
   const s = await leerSincronizacion();
   if (!s || s.estado !== "EN_CURSO") return "FIN";
@@ -172,13 +188,16 @@ export async function ejecutarPaso(): Promise<"SEGUIR" | "FIN"> {
     await storage().remove([RUTA_CONTROL]);
     return "FIN";
   }
-  const pendiente = Array.from({ length: s.totalTramos }, (_, i) => i).find((t) => !s.tramosHechos.includes(t));
+  const falta = (hechos: number[]) => Array.from({ length: s.totalTramos }, (_, i) => i).find((t) => !hechos.includes(t));
+  const cubeta = falta(s.repartidos);
+  const tramo = cubeta === undefined ? falta(s.juntados) : undefined;
   try {
-    if (pendiente === undefined) {
+    if (cubeta !== undefined) await correrReparto(s, cubeta);
+    else if (tramo !== undefined) await correrJunta(s, tramo);
+    else {
       await publicar(s);
       return "FIN";
     }
-    await correrTramo(s, pendiente);
     return "SEGUIR";
   } catch (e) {
     const actual = (await leerSincronizacion()) ?? s;
@@ -186,6 +205,13 @@ export async function ejecutarPaso(): Promise<"SEGUIR" | "FIN"> {
     console.error("[identidad/padron]", mensaje(e));
     return "FIN";
   }
+}
+
+/** Un intermedio que no existe es una cubeta sin líneas para ese tramo (mismo criterio que `padron.ts`). */
+function noExiste(error: unknown): boolean {
+  const e = error as { message?: string; status?: number } | null;
+  const msg = e?.message ?? "";
+  return e?.status === 400 || e?.status === 404 || /not.?found/i.test(msg) || msg === "{}" || !msg;
 }
 
 async function subirConReintentos(ruta: string, cuerpo: Buffer, tipo: string): Promise<string | null> {
@@ -199,93 +225,190 @@ async function subirConReintentos(ruta: string, cuerpo: Buffer, tipo: string): P
   return err;
 }
 
-async function correrTramo(s: SincronizacionPadron, tramo: number): Promise<void> {
-  const t0 = Date.now();
-  const catalogo = { estados: [...s.catalogo.estados], condiciones: [...s.catalogo.condiciones] };
-  let avance: NonNullable<SincronizacionPadron["actual"]> = { tramo, fase: "LEYENDO", hechos: 0, total: 0 };
+/** Sube en paralelo (CONCURRENCIA) y cuenta; lanza si alguno no subió tras los reintentos. */
+async function subirTodos(trabajos: { ruta: string; cuerpo: () => Buffer }[], alSubir: () => void): Promise<{ bytes: number; subidos: number }> {
+  const cola = [...trabajos];
+  const fallos: string[] = [];
+  let bytes = 0;
+  let subidos = 0;
+  const trabajador = async () => {
+    for (;;) {
+      const t = cola.shift();
+      if (!t) return;
+      const cuerpo = t.cuerpo();
+      const err = await subirConReintentos(t.ruta, cuerpo, "application/gzip");
+      if (err) fallos.push(`${t.ruta}: ${err}`);
+      else {
+        bytes += cuerpo.length;
+        subidos++;
+      }
+      alSubir();
+    }
+  };
+  await Promise.all(Array.from({ length: CONCURRENCIA }, trabajador));
+  if (fallos.length) throw new Error(`${fallos.length} archivos no subieron (se repite el paso al reanudar). Primero: ${fallos[0]}`);
+  return { bytes, subidos };
+}
 
-  // Latido: guarda el avance cada 5 s (uno a la vez) para la barra y para saber que sigue vivo.
+/**
+ * Corre `trabajo` guardando su avance cada 5 s (uno a la vez), para la barra y para saber que sigue vivo. Nadie más
+ * escribe el estado mientras tanto: las órdenes del usuario van a `control.json`.
+ */
+async function conLatido<T>(s: SincronizacionPadron, avance: { valor: NonNullable<SincronizacionPadron["actual"]> }, trabajo: () => Promise<T>): Promise<T> {
   let enVuelo: Promise<void> | null = null;
   const latido = setInterval(() => {
     if (enVuelo) return;
-    enVuelo = guardar({ ...s, actual: { ...avance } })
+    enVuelo = guardar({ ...s, actual: { ...avance.valor } })
       .catch((e) => console.error("[identidad/padron] latido:", mensaje(e)))
       .finally(() => (enVuelo = null));
   }, LATIDO_MS);
-
-  let bytes = 0;
-  let subidos = 0;
-  let conteos = conteosVacios();
   try {
-    await guardar({ ...s, actual: avance });
-    const res = await fetch(URL_PADRON, { cache: "no-store" });
-    if (!res.ok || !res.body) throw new Error(`SUNAT respondió ${res.status} al descargar el padrón`);
-    avance.total = Number(res.headers.get("content-length") ?? 0);
-    const r = await leerTramo(res.body as unknown as AsyncIterable<Uint8Array>, tramo, catalogo, (b) => (avance.hechos = b));
-    conteos = r.conteos;
-
-    const cola = [...r.archivos.keys()].sort();
-    avance = { tramo, fase: "SUBIENDO", hechos: 0, total: cola.length };
-    const fallos: string[] = [];
-    const trabajador = async () => {
-      for (;;) {
-        const archivo = cola.shift();
-        if (!archivo) return;
-        const cuerpo = comprimir(r.archivos.get(archivo)!);
-        r.archivos.delete(archivo); // libera memoria a medida que sube
-        const err = await subirConReintentos(`${archivo}.txt.gz`, cuerpo, "application/gzip");
-        if (err) fallos.push(`${archivo}: ${err}`);
-        else {
-          bytes += cuerpo.length;
-          subidos++;
-        }
-        avance.hechos++;
-      }
-    };
-    await Promise.all(Array.from({ length: CONCURRENCIA }, trabajador));
-    if (fallos.length) throw new Error(`${fallos.length} archivos del tramo ${tramo + 1} no subieron (se reintenta el tramo al reanudar). Primero: ${fallos[0]}`);
+    await guardar({ ...s, actual: { ...avance.valor } });
+    return await trabajo();
   } finally {
     clearInterval(latido);
     await (enVuelo as Promise<void> | null);
   }
+}
+
+/** Etapa 1: lee el zip de SUNAT, sube `dni/` y `ruc/` de la cubeta y deja sus intermedios por tramo. */
+async function correrReparto(s: SincronizacionPadron, cubeta: number): Promise<void> {
+  const t0 = Date.now();
+  const catalogo = { estados: [...s.catalogo.estados], condiciones: [...s.catalogo.condiciones] };
+  const avance = { valor: { etapa: "REPARTIR" as Etapa, tramo: cubeta, fase: "LEYENDO" as const, hechos: 0, total: 0 } as NonNullable<SincronizacionPadron["actual"]> };
+  const r = await conLatido(s, avance, async () => {
+    const res = await fetch(URL_PADRON, { cache: "no-store" });
+    if (!res.ok || !res.body) throw new Error(`SUNAT respondió ${res.status} al descargar el padrón`);
+    avance.valor.total = Number(res.headers.get("content-length") ?? 0);
+    const rep = await repartir(res.body as unknown as AsyncIterable<Uint8Array>, cubeta, catalogo, (b) => (avance.valor.hechos = b));
+    const trabajos = [
+      ...[...rep.finales.keys()].map((archivo) => ({
+        ruta: `${archivo}.txt.gz`,
+        cuerpo: () => {
+          const b = comprimir(rep.finales.get(archivo)!);
+          rep.finales.delete(archivo); // libera memoria a medida que sube
+          return b;
+        },
+      })),
+      ...[...rep.intermedios.keys()].map((tramo) => ({
+        ruta: rutaTmp(cubeta, tramo),
+        cuerpo: () => {
+          const b = gzipSync(Buffer.from(rep.intermedios.get(tramo)!.join("\n"), "latin1"), { level: 6 });
+          rep.intermedios.delete(tramo);
+          return b;
+        },
+      })),
+    ];
+    const finales = rep.finales.size;
+    avance.valor = { etapa: "REPARTIR", tramo: cubeta, fase: "SUBIENDO", hechos: 0, total: trabajos.length };
+    const subida = await subirTodos(trabajos, () => avance.valor.hechos++);
+    return { conteos: rep.conteos, finales, bytes: subida.bytes };
+  });
 
   const actual = await leerSincronizacion();
-  if (!actual || actual.id !== s.id || actual.tramosHechos.includes(tramo)) return;
+  if (!actual || actual.id !== s.id || actual.repartidos.includes(cubeta)) return;
   const c = actual.conteos;
   await guardar({
     ...actual,
-    tramosHechos: [...actual.tramosHechos, tramo].sort((a, b) => a - b),
+    repartidos: [...actual.repartidos, cubeta].sort((a, b) => a - b),
     catalogo,
     conteos: {
-      lineas: Math.max(c.lineas, conteos.lineas),
-      malFormadas: Math.max(c.malFormadas, conteos.malFormadas),
-      dni: c.dni + conteos.dni,
-      ruc: c.ruc + conteos.ruc,
-      nombres: c.nombres + conteos.nombres,
-      empresas: c.empresas + conteos.empresas,
+      lineas: Math.max(c.lineas, r.conteos.lineas),
+      malFormadas: c.malFormadas + r.conteos.malFormadas,
+      dni: c.dni + r.conteos.dni,
+      ruc: c.ruc + r.conteos.ruc,
+      nombres: c.nombres + r.conteos.nombres,
+      empresas: c.empresas + r.conteos.empresas,
     },
-    bytes: actual.bytes + bytes,
-    archivos: actual.archivos + subidos,
+    archivos: actual.archivos + r.finales,
     actual: null,
-    bitacora: [...actual.bitacora, { tramo, segundos: Math.round((Date.now() - t0) / 1000), archivos: subidos, en: ahora() }],
+    bitacora: [...actual.bitacora, { etapa: "REPARTIR", tramo: cubeta, segundos: Math.round((Date.now() - t0) / 1000), archivos: r.finales, en: ahora() }],
+  });
+}
+
+/** Etapa 2: junta lo que cada cubeta dejó para este tramo y sube sus `nombres/` y `empresas/`. */
+async function correrJunta(s: SincronizacionPadron, tramo: number): Promise<void> {
+  const t0 = Date.now();
+  const avance = { valor: { etapa: "JUNTAR" as Etapa, tramo, fase: "LEYENDO" as const, hechos: 0, total: s.totalTramos } as NonNullable<SincronizacionPadron["actual"]> };
+  const r = await conLatido(s, avance, async () => {
+    const lineas: string[] = [];
+    for (let cubeta = 0; cubeta < s.totalTramos; cubeta++) {
+      const { data, error } = await storage().download(rutaTmp(cubeta, tramo));
+      if (data) {
+        const texto = gunzipSync(Buffer.from(await data.arrayBuffer())).toString("latin1");
+        for (const l of texto.split("\n")) if (l) lineas.push(l);
+      } else if (error && !noExiste(error)) {
+        throw new Error(`No se pudo leer ${rutaTmp(cubeta, tramo)}: ${(error as { message?: string }).message}`);
+      }
+      avance.valor.hechos++;
+    }
+    const archivos = juntar(lineas);
+    lineas.length = 0;
+    const trabajos = [...archivos.keys()].map((archivo) => ({
+      ruta: `${archivo}.txt.gz`,
+      cuerpo: () => {
+        const b = comprimir(archivos.get(archivo)!);
+        archivos.delete(archivo);
+        return b;
+      },
+    }));
+    avance.valor = { etapa: "JUNTAR", tramo, fase: "SUBIENDO", hechos: 0, total: trabajos.length };
+    return subirTodos(trabajos, () => avance.valor.hechos++);
+  });
+  // Lo de este tramo ya no hace falta: el espacio temporal se va liberando.
+  await storage().remove(Array.from({ length: s.totalTramos }, (_, cubeta) => rutaTmp(cubeta, tramo)));
+
+  const actual = await leerSincronizacion();
+  if (!actual || actual.id !== s.id || actual.juntados.includes(tramo)) return;
+  await guardar({
+    ...actual,
+    juntados: [...actual.juntados, tramo].sort((a, b) => a - b),
+    bytes: actual.bytes + r.bytes,
+    archivos: actual.archivos + r.subidos,
+    actual: null,
+    bitacora: [...actual.bitacora, { etapa: "JUNTAR", tramo, segundos: Math.round((Date.now() - t0) / 1000), archivos: r.subidos, en: ahora() }],
   });
 }
 
 async function publicar(s: SincronizacionPadron): Promise<void> {
-  await guardar({ ...s, actual: { tramo: s.totalTramos - 1, fase: "PUBLICANDO", hechos: 0, total: 1 } });
+  await guardar({ ...s, actual: { etapa: "PUBLICAR", tramo: 0, fase: "SUBIENDO", hechos: 0, total: 1 } });
   const manifest = armarManifest({ fechaFuente: s.fechaFuente, catalogo: s.catalogo, conteos: s.conteos, bytes: s.bytes, archivos: s.archivos });
   const err = await subirConReintentos("manifest.json", Buffer.from(JSON.stringify(manifest, null, 2), "utf8"), "application/json");
   if (err) throw new Error(`Los archivos subieron pero el manifest falló: ${err}`);
+  await borrarTmp();
   await guardar({ ...s, estado: "COMPLETADO", actual: null, terminadoEn: ahora() });
+}
+
+/* ── Configuración ───────────────────────────────────────────────────────── */
+
+export interface ConfigPadron {
+  /** true = el cron diario actualiza si SUNAT publicó uno nuevo; false = solo con el botón. */
+  cronDiario: boolean;
+  cambiadoPor: string | null;
+  cambiadoEn: string | null;
+}
+
+/** Sin archivo de configuración, el cron diario está activo (lo que se pidió al crearlo). */
+export async function leerConfigPadron(): Promise<ConfigPadron> {
+  const c = await leerJson<Partial<ConfigPadron>>(RUTA_CONFIG);
+  return { cronDiario: c?.cronDiario ?? true, cambiadoPor: c?.cambiadoPor ?? null, cambiadoEn: c?.cambiadoEn ?? null };
+}
+
+export async function guardarConfigPadron(cronDiario: boolean, por: string | null): Promise<ConfigPadron> {
+  const c: ConfigPadron = { cronDiario, cambiadoPor: por, cambiadoEn: ahora() };
+  await escribirJson(RUTA_CONFIG, c);
+  return c;
 }
 
 /* ── Cron ────────────────────────────────────────────────────────────────── */
 
 /**
- * Cron diario: continúa una detenida; si no hay ninguna en curso ni en pausa y SUNAT publicó algo más nuevo que el
- * padrón cargado, empieza una. Devuelve qué hizo.
+ * Cron diario (si está activado en la pantalla): continúa una detenida; si no hay ninguna en curso ni en pausa y SUNAT
+ * publicó algo más nuevo que el padrón cargado, empieza una. Devuelve qué hizo.
  */
 export async function revisarCron(origen: string): Promise<string> {
+  // Apagado desde la pantalla: el cron no hace nada (ni continúa una detenida); solo queda el botón.
+  if (!(await leerConfigPadron()).cronDiario) return "La sincronización diaria está desactivada: solo se actualiza con el botón.";
   const s = await leerSincronizacion();
   if (s?.estado === "EN_CURSO") {
     if (!detenida(s)) return "Hay una actualización en curso: no se hace nada.";

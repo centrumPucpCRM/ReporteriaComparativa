@@ -5,7 +5,18 @@ import { requireUser } from "@/components/data-table/createTableActions";
 import { buscarDni, buscarRuc, leerManifest, type ManifestPadron } from "@/lib/identidad/padron";
 import { probarFuentesExternas, type PruebaFuente } from "@/lib/identidad/externa";
 import { dniValido, rucValido } from "@/lib/identidad/texto";
-import { estadoSincronizacion, iniciarSincronizacion, ordenar, reanudar, relanzarPaso, revisarSunat, type RevisionSunat } from "@/lib/identidad/sincronizar-padron";
+import {
+  estadoSincronizacion,
+  guardarConfigPadron,
+  iniciarSincronizacion,
+  leerConfigPadron,
+  ordenar,
+  reanudar,
+  relanzarPaso,
+  revisarSunat,
+  type ConfigPadron,
+  type RevisionSunat,
+} from "@/lib/identidad/sincronizar-padron";
 import type { SincronizacionPadron } from "@/lib/identidad/padron-sync";
 
 async function origenApp(): Promise<string> {
@@ -20,13 +31,14 @@ const mensaje = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export interface PanelPadron {
   sincronizacion: SincronizacionPadron | null;
   manifest: Pick<ManifestPadron, "fecha_fuente" | "generado_en" | "conteos"> | null;
+  config: ConfigPadron;
 }
 
 /** Lo que muestra la pantalla del padrón (se vuelve a pedir cada pocos segundos). */
 export async function leerPanelPadron(): Promise<PanelPadron> {
   await requireUser();
-  const [sincronizacion, manifest] = await Promise.all([estadoSincronizacion(), leerManifest().catch(() => null)]);
-  return { sincronizacion, manifest: manifest ? { fecha_fuente: manifest.fecha_fuente, generado_en: manifest.generado_en, conteos: manifest.conteos } : null };
+  const [sincronizacion, manifest, config] = await Promise.all([estadoSincronizacion(), leerManifest().catch(() => null), leerConfigPadron()]);
+  return { sincronizacion, manifest: manifest ? { fecha_fuente: manifest.fecha_fuente, generado_en: manifest.generado_en, conteos: manifest.conteos } : null, config };
 }
 
 type Resultado = { ok: true } | { ok: false; error: string };
@@ -36,6 +48,17 @@ export async function actualizarPadron(): Promise<Resultado> {
     const user = await requireUser();
     await iniciarSincronizacion("manual", user.email ?? user.id);
     await relanzarPaso(await origenApp());
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: mensaje(e) };
+  }
+}
+
+/** Activa o desactiva la sincronización diaria (el cron). Desactivada, solo se actualiza con el botón. */
+export async function cambiarCronDiario(activo: boolean): Promise<Resultado> {
+  try {
+    const user = await requireUser();
+    await guardarConfigPadron(activo, user.email ?? user.id);
     return { ok: true };
   } catch (e) {
     return { ok: false, error: mensaje(e) };

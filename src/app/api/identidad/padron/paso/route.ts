@@ -3,13 +3,13 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { ejecutarPaso, relanzarPaso, tokenPaso } from "@/lib/identidad/sincronizar-padron";
 
 export const dynamic = "force-dynamic";
-// Un tramo lee el zip completo de SUNAT (~400 MB) y sube ~510 archivos: unos 3 a 6 minutos.
-export const maxDuration = 800;
+// Tope del plan Hobby de Vercel. Un paso dura ~20 a 60 s: leer el zip de SUNAT (~13 s en local) y procesar 1/16.
+export const maxDuration = 300;
 
 /**
  * POST /api/identidad/padron/paso   Authorization: Bearer <token interno>
  *
- * Corre un tramo de la actualización del padrón y lanza el siguiente en otra ejecución. La llaman el botón de la
+ * Corre un paso de la actualización del padrón y lanza el siguiente en otra ejecución. La llaman el botón de la
  * plataforma, el cron y el propio paso. Responde 202 y trabaja después.
  */
 export async function POST(req: NextRequest) {
