@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
 import { corregirCodigoCrm } from "../actions";
 
 /**
@@ -9,7 +8,6 @@ import { corregirCodigoCrm } from "../actions";
  * Oracle en el momento (que exista y esté Activo) y, si pasa, la solicitud retoma el flujo desde Validar.
  */
 export default function CorregirCodigoCrm({ id }: { id: number }) {
-  const router = useRouter();
   const [codigo, setCodigo] = useState("");
   const [r, setR] = useState<{ ok: boolean; texto: string } | null>(null);
   const [ocupado, empezar] = useTransition();
@@ -22,10 +20,9 @@ export default function CorregirCodigoCrm({ id }: { id: number }) {
         empezar(async () => {
           const res = await corregirCodigoCrm(id, codigo);
           setR(res.ok ? { ok: true, texto: res.mensaje } : { ok: false, texto: res.error });
-          if (res.ok) {
-            setCodigo("");
-            router.refresh();
-          }
+          // Sin router.refresh(): la acción ya revalida la página, y esperar otra recarga completa del dashboard dejaba
+          // el botón en «Validando…» mucho rato cuando Supabase va lento.
+          if (res.ok) setCodigo("");
         });
       }}
     >
