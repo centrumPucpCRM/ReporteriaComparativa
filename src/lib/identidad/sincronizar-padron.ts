@@ -12,6 +12,7 @@
 import { createHmac } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { urlPropia } from "@/lib/url-propia";
 import { BUCKET_IDENTIDAD, leerManifest } from "./padron";
 import { TRAMOS, URL_PADRON, armarManifest, comprimir, conteosVacios, juntar, repartir } from "./padron-tramos";
 import { detenida, type Etapa, type SincronizacionPadron } from "./padron-sync";
@@ -60,21 +61,11 @@ export function tokenPaso(): string {
 }
 
 /**
- * A qué URL llamar para el siguiente paso. En producción, el dominio de producción del proyecto (variable de sistema
- * de Vercel): la URL propia de cada despliegue puede estar protegida (Deployment Protection) y responder 401.
- */
-function baseRelevo(origen: string): string {
-  const prod = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
-  if (process.env.VERCEL_ENV === "production" && prod) return `https://${prod.replace(/^https?:\/\//, "")}`;
-  return origen;
-}
-
-/**
  * Lanza el siguiente paso en una ejecución nueva (con su propio tiempo). Solo espera la respuesta 202. Si falla, lo
  * deja anotado en el estado (`relevo`) para verlo en la pantalla; la pantalla abierta lo vuelve a intentar sola.
  */
 export async function relanzarPaso(origen: string): Promise<{ ok: boolean; detalle: string }> {
-  const url = `${baseRelevo(origen)}/api/identidad/padron/paso`;
+  const url = `${urlPropia(origen)}/api/identidad/padron/paso`;
   let detalle = "";
   try {
     const r = await fetch(url, {

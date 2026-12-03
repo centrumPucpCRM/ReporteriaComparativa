@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { CODIGO_CRM_PRUEBA, DESCRIPCION_PASO, ESTADO_ESTILO, PASOS, PASOS_CONSTRUIDOS, PASOS_INSTANTANEOS, etiquetaPaso, formatoFecha, type Ambiente, type Cola, type EstadoSolicitud, type EtapaId, type InfoFicha, type PasoId, type TiemposReales } from "@/lib/eloqua-oracle";
-import { ejecutarDesde, encolarCasoPrueba, procesarCola, reintentarPaso, type CasoCola } from "../actions";
+import { ejecutarDesde, encolarCasoPrueba, procesarCola, reintentarPaso, ultimosPasosFicha, type CasoCola } from "../actions";
 import {
   NO_CONSTRUIDO_MS,
   RELOJ_MS,
@@ -252,7 +252,21 @@ export default function CanvasCola({ cola: real, umbralDni, tiempos, ambiente }:
   const [formulario, setFormulario] = useState(false);
   /** Etapa abierta en grande (null dentro = lienzo completo); sin nada, se ve la vista por etapas. */
   const [detalle, setDetalle] = useState<{ etapa: EtapaId | null } | null>(null);
-  const fichasLienzo = sim ? fichasSimuladas(sim) : conVivas(fichasReales(cola), vivas);
+  // Tarjeta de la ficha: sus últimos pasos se piden al pasar el mouse (y se reusan 15 s).
+  const [pasosFicha, setPasosFicha] = useState<Map<number, { lineas: string[]; en: number }>>(new Map());
+  const alSobreFicha = (id: number) => {
+    if (sim) return;
+    const ya = pasosFicha.get(id);
+    if (ya && Date.now() - ya.en < 15_000) return;
+    setPasosFicha((m) => new Map(m).set(id, { lineas: ya?.lineas ?? ["Cargando sus últimos pasos…"], en: Date.now() }));
+    void ultimosPasosFicha(id)
+      .then((lineas) => setPasosFicha((m) => new Map(m).set(id, { lineas, en: Date.now() })))
+      .catch(() => setPasosFicha((m) => new Map(m).set(id, { lineas: ["No se pudieron leer sus pasos."], en: 0 })));
+  };
+  const fichasLienzo = (sim ? fichasSimuladas(sim) : conVivas(fichasReales(cola), vivas)).map((f) => {
+    const p = pasosFicha.get(f.id);
+    return p && f.info ? { ...f, info: { ...f.info, lineas: [...f.info.lineas, ...p.lineas] } } : f;
+  });
   // Reales: el clic abre la solicitud (su flujo guardado); emuladas: su historial al lado.
   const onFicha = sim ? setFichaSel : (id: number | null) => void (id !== null && router.push(`${BASE}/solicitud/${id}`));
   const detalleFicha = (() => {
@@ -331,6 +345,7 @@ export default function CanvasCola({ cola: real, umbralDni, tiempos, ambiente }:
         modo="cola"
         fichaSel={fichaSel}
         onFicha={onFicha}
+        alSobreFicha={alSobreFicha}
         onAbrir={(etapa, conEntrada) => {
           setSeleccion(conEntrada ? "ENTRADA" : null);
           setDetalle({ etapa });
@@ -362,6 +377,7 @@ export default function CanvasCola({ cola: real, umbralDni, tiempos, ambiente }:
             transicionMs={600}
             fichaSel={fichaSel}
             onFicha={onFicha}
+            alSobreFicha={alSobreFicha}
             detalleFicha={detalleFicha}
             panel={<div className="space-y-3 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">{contenido}</div>}
             entrada={entrada}

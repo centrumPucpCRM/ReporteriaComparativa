@@ -18,6 +18,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ amb
   const esperado = Buffer.from(tokenRelanzar());
   if (recibido.length !== esperado.length || !timingSafeEqual(recibido, esperado)) return NextResponse.json({ error: "No autorizado." }, { status: 401 });
   const origen = new URL(req.url).origin;
-  after(() => procesarPendientes(ambiente, origen));
+  const erroresSeguidos = Math.max(0, Number(req.headers.get("x-errores-seguidos") ?? 0) || 0);
+  after(() => procesarPendientes(ambiente, origen, erroresSeguidos));
   return NextResponse.json({ procesando: true }, { status: 202 });
 }

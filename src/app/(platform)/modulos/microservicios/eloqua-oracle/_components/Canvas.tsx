@@ -752,6 +752,7 @@ export default function Canvas({
   transicionMs = 1000,
   fichaSel = null,
   onFicha,
+  alSobreFicha,
   detalleFicha,
   columnas = 1,
   panelComo = "lateral",
@@ -775,6 +776,8 @@ export default function Canvas({
   /** Ficha elegida (clic): se resalta y su detalle flota a la izquierda, a su altura. */
   fichaSel?: number | null;
   onFicha?: (id: number | null) => void;
+  /** Al pasar el mouse por una ficha (para cargar sus últimos pasos en la tarjeta). */
+  alSobreFicha?: (id: number) => void;
   detalleFicha?: ReactNode;
   /** En cuántas columnas se reparte el flujo (más columnas = más ancho y menos alto). */
   columnas?: Columnas;
@@ -1252,7 +1255,14 @@ export default function Canvas({
               role={onFicha ? "button" : undefined}
               aria-label={onFicha ? `Ver el detalle de #${f.id}` : undefined}
               onClick={onFicha ? () => onFicha(fichaSel === f.id ? null : f.id) : undefined}
-              onMouseEnter={f.info ? () => setSobre(f.id) : undefined}
+              onMouseEnter={
+                f.info
+                  ? () => {
+                      setSobre(f.id);
+                      alSobreFicha?.(f.id);
+                    }
+                  : undefined
+              }
               onMouseLeave={f.info ? () => setSobre((s) => (s === f.id ? null : s)) : undefined}
               className={onFicha ? "cursor-pointer" : undefined}
               style={{

@@ -4,7 +4,7 @@ import { cookies, headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { requireUser } from "@/components/data-table/createTableActions";
-import { COOKIE_AMBIENTE, normalizarDni, type Ambiente, type PasoId } from "@/lib/eloqua-oracle";
+import { COOKIE_AMBIENTE, normalizarDni, resumenEvento, type Ambiente, type PasoId } from "@/lib/eloqua-oracle";
 import { FORMULARIOS, faltantes, payloadDeFormulario, type FormularioId } from "@/lib/eloqua-oracle-formularios";
 import { ejecutarIdentidad, type EventoPaso, type QuePrueba, type ResultadoIdentidad } from "@/lib/identidad/pasos";
 import { probarPasoUnitario, type EntradaPrueba } from "@/lib/identidad/unitarios";
@@ -31,6 +31,24 @@ async function ejecutar(fn: (ambiente: Ambiente, usuario: string) => Promise<str
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/**
+ * Los últimos pasos de una solicitud, uno por línea, para la tarjeta de su ficha en el lienzo (al pasar el mouse):
+ * «Último: Validar teléfono · OK · 17,2 s · válido · hace 20 s».
+ */
+export async function ultimosPasosFicha(id: number): Promise<string[]> {
+  await requireUser();
+  const ambiente = await repo.leerAmbiente();
+  const eventos = await repo.ultimosEventos(ambiente, id, 3);
+  const hace = (iso: string) => {
+    const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000));
+    if (s < 60) return `hace ${s} s`;
+    if (s < 3600) return `hace ${Math.round(s / 60)} min`;
+    if (s < 86_400) return `hace ${Math.round(s / 3600)} h`;
+    return new Date(iso).toLocaleString("es-PE", { timeZone: "America/Lima", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  };
+  return eventos.length ? eventos.map((e, i) => `${i === 0 ? "Último paso" : "Antes"}: ${resumenEvento(e)} · ${hace(e.created_at)}`) : ["Todavía no tiene pasos registrados."];
 }
 
 export async function cambiarAmbiente(ambiente: Ambiente): Promise<void> {

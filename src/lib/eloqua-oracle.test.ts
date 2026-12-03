@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ETAPAS, PASOS, etapaDe } from "./eloqua-oracle";
+import { ETAPAS, PASOS, etapaDe, infoFicha, resumenEvento } from "./eloqua-oracle";
 
 describe("ETAPAS: la vista principal del lienzo", () => {
   it("son 5", () => assert.equal(ETAPAS.length, 5));
@@ -15,5 +15,19 @@ describe("ETAPAS: la vista principal del lienzo", () => {
     assert.equal(etapaDe("UNIFICAR_CONTACTOS"), "CONTACTO");
     assert.equal(etapaDe("REGLA_RULETA"), "LEAD");
     assert.equal(etapaDe("FINALIZAR"), "INFOBIP_CIERRE");
+  });
+});
+
+describe("tarjeta de la ficha en el lienzo", () => {
+  it("resume un evento en una línea: paso, resultado, duración y el porqué", () => {
+    assert.equal(resumenEvento({ paso: "VALIDAR_TELEFONO", resultado: "OK", duracion_ms: 17200, detalle: { valido: true } }), "Validar teléfono · OK · 17.2 s · válido");
+    assert.match(resumenEvento({ paso: "VALIDAR_DNI", resultado: "ERROR", duracion_ms: 5300, detalle: { motivo: "No se pudo leer el padrón" } }), /Validar DNI · ERROR · 5.3 s · No se pudo leer el padrón/);
+    assert.ok(resumenEvento({ paso: "CREAR_LEAD", resultado: "ERROR", duracion_ms: null, detalle: { error: "x".repeat(200) } }).length <= 90);
+  });
+  it("datos básicos de la fila: nombre, programas y nota, desde los campos sueltos o el payload", () => {
+    const base = { id: 1, dni: "73040421", estado: "PENDIENTE" as const, paso_actual: null, error_paso: null, error_motivo: null, recibido_at: "2026-12-03T14:00:00Z" };
+    assert.deepEqual(infoFicha({ ...base, nombre: "Andre", apellido: "Zambrano  Cueva", programa: "111::222", observacion: " Caso 01 " }), { nombre: "Andre Zambrano Cueva", programa: "111, 222", recibido: base.recibido_at, observacion: "Caso 01" });
+    assert.equal(infoFicha({ ...base, payload: { FirstName: "Sofía", LastName: "Demo" } }).nombre, "Sofía Demo");
+    assert.equal(infoFicha(base).nombre, "Sin nombre");
   });
 });

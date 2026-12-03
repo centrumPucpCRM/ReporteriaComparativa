@@ -13,6 +13,7 @@ import { ejecutarFlujoReal } from "./flujo-real";
 import { etapaIdentidad } from "./identidad";
 import { TELEFONO_PRUEBA } from "./infobip";
 import * as repo from "./repo";
+import { urlPropia } from "@/lib/url-propia";
 
 type AmbienteReal = Exclude<Ambiente, "demo">;
 
@@ -30,6 +31,9 @@ export function tokenRelanzar(): string {
   if (!base) throw new Error("Falta SUPABASE_SERVICE_ROLE_KEY");
   return createHmac("sha256", base).update("eloqua-oracle/procesar").digest("hex");
 }
+/** Si Supabase falla, se espera esto y se relanza igual (como máximo MAX_RELANZAR_TRAS_ERROR veces seguidas). */
+const ESPERA_TRAS_ERROR_MS = 20_000;
+const MAX_RELANZAR_TRAS_ERROR = 10;
 /** Más que cualquier ejecución: lo que siga EN_PROCESO después de esto se cortó. */
 const MINUTOS_HUERFANA = 10;
 
@@ -59,6 +63,7 @@ async function etapaLeads(ambiente: AmbienteReal, s: Solicitud): Promise<void> {
 
   const r = await ejecutarFlujoReal(
     {
+      ambiente,
       dni: identidad?.dni || s.dni,
       programa: campoPayload(s.payload, "CTRSalesPrograma_c"),
       correo: campoPayload(s.payload, "EmailAddress"),
@@ -142,9 +147,14 @@ async function procesarUna(ambiente: AmbienteReal, tomada: Solicitud): Promise<v
  * Lanza otra ejecución en una función nueva (con su propio tiempo): la ruta responde enseguida y procesa
  * después, así que solo se espera esa respuesta.
  */
-async function relanzar(ambiente: AmbienteReal, origen: string): Promise<void> {
+async function relanzar(ambiente: AmbienteReal, origen: string, erroresSeguidos = 0): Promise<void> {
   try {
-    const r = await fetch(`${origen}/api/eloqua-oracle/${ambiente}/procesar`, { method: "POST", headers: { Authorization: `Bearer ${tokenRelanzar()}` }, cache: "no-store", signal: AbortSignal.timeout(15_000) });
+    const r = await fetch(`${urlPropia(origen)}/api/eloqua-oracle/${ambiente}/procesar`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokenRelanzar()}`, "X-Errores-Seguidos": String(erroresSeguidos) },
+      cache: "no-store",
+      signal: AbortSignal.timeout(15_000),
+    });
     if (!r.ok) console.error(`[eloqua-oracle/${ambiente}] El relanzamiento respondió ${r.status}`);
   } catch (e) {
     console.error(`[eloqua-oracle/${ambiente}] No se pudo relanzar la cola:`, mensaje(e));
@@ -154,10 +164,12 @@ async function relanzar(ambiente: AmbienteReal, origen: string): Promise<void> {
 /**
  * Atiende la cola hasta vaciarla o quedarse sin tiempo. Si se queda sin tiempo con pendientes (por ejemplo,
  * una del mismo DNI que esperó a la anterior), se relanza en otra ejecución: nada queda esperando un disparo.
- * `origen` = la URL base de esta app.
+ * `origen` = la URL base de esta app. Si Supabase falla (lento o caído un momento), la cola no queda parada:
+ * espera ESPERA_TRAS_ERROR_MS y se relanza, hasta MAX_RELANZAR_TRAS_ERROR veces seguidas (`erroresSeguidos`).
  */
-export async function procesarPendientes(ambiente: AmbienteReal, origen: string): Promise<void> {
+export async function procesarPendientes(ambiente: AmbienteReal, origen: string, erroresSeguidos = 0): Promise<void> {
   const t0 = Date.now();
+  let siguiente: "NADA" | "SEGUIR" | "TRAS_ERROR" = "NADA";
   try {
     if (await repo.colaPausada(ambiente)) return;
     await repo.liberarHuerfanas(ambiente, MINUTOS_HUERFANA);
@@ -167,10 +179,16 @@ export async function procesarPendientes(ambiente: AmbienteReal, origen: string)
       if (!s) return;
       await procesarUna(ambiente, s);
     }
-    if (await repo.hayPendientes(ambiente)) await relanzar(ambiente, origen);
+    if (await repo.hayPendientes(ambiente)) siguiente = "SEGUIR";
   } catch (e) {
     console.error(`[eloqua-oracle/${ambiente}] No se pudo procesar la cola:`, mensaje(e));
+    if (EN_VERCEL && erroresSeguidos < MAX_RELANZAR_TRAS_ERROR) siguiente = "TRAS_ERROR";
   } finally {
     await avisosEnviados();
+  }
+  if (siguiente === "SEGUIR") await relanzar(ambiente, origen);
+  if (siguiente === "TRAS_ERROR") {
+    await new Promise((r) => setTimeout(r, ESPERA_TRAS_ERROR_MS));
+    await relanzar(ambiente, origen, erroresSeguidos + 1);
   }
 }

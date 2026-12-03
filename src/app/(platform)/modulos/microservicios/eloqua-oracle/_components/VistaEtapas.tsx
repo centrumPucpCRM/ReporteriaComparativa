@@ -62,6 +62,7 @@ export default function VistaEtapas({
   modo,
   onAbrir,
   onFicha,
+  alSobreFicha,
   fichaSel,
   avisos,
 }: {
@@ -71,6 +72,8 @@ export default function VistaEtapas({
   modo: "cola" | "solicitud";
   onAbrir: (etapa: EtapaId, entrada?: boolean) => void;
   onFicha?: (id: number | null) => void;
+  /** Al pasar el mouse por una ficha (para cargar sus últimos pasos en la tarjeta). */
+  alSobreFicha?: (id: number) => void;
   fichaSel?: number | null;
   /** Texto destacado en una etapa (p. ej. «En espera del cliente»). */
   avisos?: Partial<Record<EtapaId, string>>;
@@ -83,7 +86,8 @@ export default function VistaEtapas({
         e.stopPropagation();
         onFicha?.(fichaSel === f.id ? null : f.id);
       }}
-      title={`#${f.id}`}
+      title={f.info ? [f.info.titulo, ...f.info.lineas].join("\n") : `#${f.id}`}
+      onMouseEnter={() => alSobreFicha?.(f.id)}
       className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-bold transition ${CHIP[f.tono]} ${f.oculta ? "opacity-40" : ""} ${fichaSel === f.id ? "ring-2 ring-violet-400" : ""}`}
     >
       {f.texto}

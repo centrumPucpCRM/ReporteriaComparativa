@@ -27,6 +27,11 @@ import { completarAsignacion, obtenerRdv, registrarAuditoria } from "@/lib/regla
 import { TELEFONO_PRUEBA, confirmarVinculo } from "./infobip";
 
 export interface EntradaFlujoReal {
+  /**
+   * Prod: el aviso al asesor le llega al asesor. Cualquier otro (Test, emulación): siempre al correo de prueba
+   * (`CORREO_AVISO_PRUEBA`), para que las pruebas no le lleguen a asesores reales.
+   */
+  ambiente?: "prod" | "test";
   dni: string;
   /** Código(s) CRM separados por "::". */
   programa: string;
@@ -236,6 +241,7 @@ export async function ejecutarFlujoReal(e: EntradaFlujoReal, o: ObservadorFlujo)
     o.inicio("NOTIFICAR_CORREO");
     emitir(
       await avisarAsesor({
+        ambiente: e.ambiente,
         lead,
         programa: { codigo: codigoCrm, nombre: catalogo.get(codigoCrm)?.nombre ?? codigoCrm },
         cliente: {
@@ -258,11 +264,16 @@ export async function ejecutarFlujoReal(e: EntradaFlujoReal, o: ObservadorFlujo)
   return { eventos, ok: true, pasoFinal: "INFOBIP_ETIQUETAS", motivo: resumen, leads };
 }
 
+/** Fuera de Prod, el aviso al asesor va siempre aquí (no al asesor real). */
+export const CORREO_AVISO_PRUEBA = () => process.env.CORREO_AVISO_PRUEBA?.trim() || "andre.zambrano@pucp.edu.pe";
+
 /**
  * NOTIFICAR_CORREO: correo al asesor del lead (el de la regla de ventas si se creó; el dueño en Oracle si ya existía).
- * Sin correo del asesor queda OMITIDO con el motivo; si el envío falla, ERROR. En ningún caso detiene el flujo.
+ * En Prod va al asesor (sin su correo queda OMITIDO); fuera de Prod, siempre a `CORREO_AVISO_PRUEBA`, con el asesor
+ * real en el asunto. Si el envío falla, ERROR. En ningún caso detiene el flujo.
  */
 async function avisarAsesor(a: {
+  ambiente?: "prod" | "test";
   lead: { leadNumber: string; rdvPartyNumber: string; accion: "CREADO" | "ACTUALIZADO"; via?: string; correoRegla?: string };
   programa: { codigo: string; nombre: string };
   cliente: { nombre: string; dni: string; correo: string; celular: string; empresa: string; ruc: string; tipoDocumento: string };
@@ -274,8 +285,10 @@ async function avisarAsesor(a: {
   const paso = "NOTIFICAR_CORREO" as const;
   const base = { asesor_party_number: a.lead.rdvPartyNumber, codigo_crm: a.programa.codigo, lead_number: a.lead.leadNumber, lead: a.lead.accion.toLowerCase() };
   const recurso = await recursoPorPartyNumber(a.lead.rdvPartyNumber).catch(() => null);
-  const correo = (a.lead.correoRegla || recurso?.correo || "").trim();
+  const correoAsesorReal = (a.lead.correoRegla || recurso?.correo || "").trim();
   const nombre = recurso?.nombre ?? "";
+  const prueba = a.ambiente !== "prod";
+  const correo = prueba ? CORREO_AVISO_PRUEBA() : correoAsesorReal;
   if (!correo) {
     return { paso, resultado: "OMITIDO", duracion_ms: Date.now() - t0, detalle: { ...base, asesor: nombre || null, motivo: `El asesor ${a.lead.rdvPartyNumber} no tiene correo ni en la regla de ventas ni en Oracle: no se le avisó` } };
   }
@@ -303,7 +316,9 @@ async function avisarAsesor(a: {
     origen: origenDe(a.payload),
     formulario: campoPayload(a.payload, "CTREloquaTipoDeFormulario_c"),
   });
-  const envio = await enviarCorreoSmtp({ para: correo, asunto: m.asunto, texto: m.texto, html: m.html });
+  // Fuera de Prod el asunto dice a quién le habría llegado, para revisar la asignación sin escribirle al asesor.
+  const asunto = prueba ? `[PRUEBA · para ${nombre || "asesor sin nombre"} <${correoAsesorReal || "sin correo"}>] ${m.asunto}` : m.asunto;
+  const envio = await enviarCorreoSmtp({ para: correo, asunto, texto: m.texto, html: m.html });
   return {
     paso,
     resultado: envio.ok ? "OK" : "ERROR",
@@ -312,9 +327,10 @@ async function avisarAsesor(a: {
       ...base,
       asesor: nombre || null,
       enviado_a: correo,
+      ...(prueba ? { prueba: `Fuera de Prod: va al correo de prueba, no al asesor (${correoAsesorReal || "sin correo"})`, asesor_correo: correoAsesorReal || null } : {}),
       correo_de: a.lead.correoRegla ? "regla de ventas" : "Oracle (dueño del lead)",
       contactabilidad: contactabilidad ?? "no se pudo leer el historial en Oracle",
-      asunto: m.asunto,
+      asunto,
       enlaces,
       remitente: envio.remitente,
       ...(envio.ok ? { message_id: envio.messageId } : { motivo: envio.motivo, error: envio.error, error_tipo: "TEMPORAL" }),

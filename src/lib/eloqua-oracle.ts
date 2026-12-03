@@ -509,6 +509,22 @@ export type FilaCola = Pick<Solicitud, "id" | "dni" | "estado" | "paso_actual" |
   payload?: Record<string, unknown>;
 };
 
+/** Un evento en una línea para la tarjeta de la ficha: «Validar teléfono · OK · 17,2 s · válido». */
+export function resumenEvento(e: Pick<Evento, "paso" | "resultado" | "duracion_ms" | "detalle">): string {
+  const d = (e.detalle && typeof e.detalle === "object" ? e.detalle : {}) as Record<string, unknown>;
+  const texto = (v: unknown) => (typeof v === "string" ? v : v == null ? "" : typeof v === "object" ? "" : String(v));
+  const que =
+    texto(d.motivo) ||
+    texto(d.error) ||
+    (d.valido === true ? "válido" : d.valido === false ? "inválido" : "") ||
+    (d.existe === true ? "existe" : d.existe === false ? "no existe" : "") ||
+    texto(d.estado) ||
+    texto(d.accion);
+  const s = e.duracion_ms != null ? `${(e.duracion_ms / 1000).toLocaleString("es-PE", { maximumFractionDigits: 1 })} s` : "";
+  const linea = [etiquetaPaso(e.paso), e.resultado, s, que.replace(/\s+/g, " ").trim()].filter(Boolean).join(" · ");
+  return linea.length > 90 ? `${linea.slice(0, 89)}…` : linea;
+}
+
 /** Datos básicos de una fila para el tooltip de su ficha. */
 export function infoFicha(f: FilaCola): InfoFicha {
   const de = (k: string) => (typeof f.payload?.[k] === "string" ? (f.payload[k] as string) : "");

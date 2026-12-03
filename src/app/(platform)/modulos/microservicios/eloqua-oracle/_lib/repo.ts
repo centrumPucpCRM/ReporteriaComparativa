@@ -219,6 +219,17 @@ export async function listarSolicitudes(
   return { filas: data, total: count ?? 0 };
 }
 
+/** Los últimos eventos de una solicitud (el más reciente primero), para la tarjeta de su ficha en el lienzo. */
+export async function ultimosEventos(ambiente: Ambiente, id: number, n = 3): Promise<Evento[]> {
+  if (ambiente === "demo") {
+    const d = demoDetalles().find((x) => x.solicitud.id === id);
+    return d ? [...d.eventos].reverse().slice(0, n) : [];
+  }
+  const { data, error } = await db(ambiente).from("evento").select("*").eq("solicitud_id", id).order("id", { ascending: false }).limit(n);
+  if (error) fallo(ambiente, error);
+  return (data ?? []) as Evento[];
+}
+
 export async function obtenerDetalle(ambiente: Ambiente, id: number): Promise<DetalleSolicitud | null> {
   if (ambiente === "demo") return demoDetalles().find((d) => d.solicitud.id === id) ?? null;
 
