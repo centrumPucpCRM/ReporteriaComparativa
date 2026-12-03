@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { detalleAvance, detenida, porcentaje, type SincronizacionPadron } from "@/lib/identidad/padron-sync";
-import { actualizarPadron, cambiarCronDiario, cancelarPadron, leerPanelPadron, pausarPadron, reanudarPadron, type PanelPadron as Panel } from "./actions";
+import { detalleAvance, detenida, porcentaje, sinRelevo, type SincronizacionPadron } from "@/lib/identidad/padron-sync";
+import { actualizarPadron, cambiarCronDiario, cancelarPadron, empujarPadron, leerPanelPadron, pausarPadron, reanudarPadron, type PanelPadron as Panel } from "./actions";
 
 const fecha = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString("es-PE", { timeZone: "America/Lima", dateStyle: "medium", timeStyle: "short" }) : "—");
 const miles = (n: number | undefined) => (n == null ? "—" : n.toLocaleString("es-PE"));
@@ -14,7 +14,7 @@ const duracion = (desde: string, hasta: string | null) => {
 const ESTILO: Record<string, { texto: string; clase: string; barra: string }> = {
   EN_CURSO: { texto: "Actualizando", clase: "bg-blue-100 text-blue-800", barra: "bg-blue-600" },
   PAUSANDO: { texto: "Pausando al terminar el paso en curso", clase: "bg-amber-100 text-amber-800", barra: "bg-amber-500" },
-  DETENIDA: { texto: "Detenida (sin noticias hace más de 10 min)", clase: "bg-amber-100 text-amber-800", barra: "bg-amber-500" },
+  DETENIDA: { texto: "Detenida: pulsa Continuar", clase: "bg-amber-100 text-amber-800", barra: "bg-amber-500" },
   PAUSADO: { texto: "En pausa", clase: "bg-amber-100 text-amber-800", barra: "bg-amber-500" },
   COMPLETADO: { texto: "Completada", clase: "bg-green-100 text-green-800", barra: "bg-green-600" },
   ERROR: { texto: "Con error", clase: "bg-red-100 text-red-800", barra: "bg-red-500" },
@@ -34,9 +34,19 @@ export default function PanelPadron({ inicial }: { inicial: Panel }) {
   const s = panel.sincronizacion;
   const activa = s?.estado === "EN_CURSO";
 
-  // Mientras corre, relee cada 3 s; si no, cada 30 s (por si la lanzó el cron).
+  // Mientras corre, relee cada 3 s; si no, cada 30 s (por si la lanzó el cron). Si ve que el relevo entre pasos
+  // falló (en curso, sin paso corriendo hace más de un minuto), lanza el siguiente paso desde aquí.
   useEffect(() => {
-    const id = setInterval(() => void leerPanelPadron().then(setPanel).catch(() => {}), activa ? 3_000 : 30_000);
+    let empujadoEn = 0;
+    const id = setInterval(async () => {
+      const p = await leerPanelPadron().catch(() => null);
+      if (!p) return;
+      setPanel(p);
+      if (p.sincronizacion && sinRelevo(p.sincronizacion) && Date.now() - empujadoEn > 60_000) {
+        empujadoEn = Date.now();
+        await empujarPadron().catch(() => null);
+      }
+    }, activa ? 3_000 : 30_000);
     return () => clearInterval(id);
   }, [activa]);
 
@@ -182,6 +192,11 @@ export default function PanelPadron({ inicial }: { inicial: Panel }) {
             ))}
 
             {s.error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{s.error}</p>}
+            {s.relevo && s.estado === "EN_CURSO" && (
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                El paso siguiente no arrancó solo ({fecha(s.relevo.en)}): {s.relevo.detalle}. Con esta página abierta se reintenta cada minuto.
+              </p>
+            )}
 
             <p className="text-xs text-gray-500">
               Versión de SUNAT que se está cargando: {fecha(s.fechaFuente)}. Son {2 * s.totalTramos} pasos cortos (menos de 5 min cada uno, el tope de

@@ -29,15 +29,25 @@ export interface SincronizacionPadron {
   actualizadoEn: string;
   terminadoEn: string | null;
   error: string | null;
+  /** Si falló el último relevo (un paso lanzando el siguiente): cuándo y por qué. */
+  relevo?: { en: string; detalle: string } | null;
   /** Una línea por paso terminado: cuánto tardó. */
   bitacora: { etapa: Etapa; tramo: number; segundos: number; archivos: number; en: string }[];
 }
 
 /** Sin noticias de un paso en este tiempo: la función se cortó. Un paso dura menos de 5 min (tope de Vercel Hobby). */
 export const MINUTOS_DETENIDA = 10;
+/** Entre pasos (ninguno corriendo): el relevo tarda segundos; más que esto, el siguiente no arrancó. */
+export const SEGUNDOS_SIN_RELEVO = 60;
 
+const silencio = (s: SincronizacionPadron, ahora: number) => ahora - new Date(s.actualizadoEn).getTime();
+
+/** En curso, sin paso corriendo y sin relevo hace más de SEGUNDOS_SIN_RELEVO: hay que lanzar el siguiente. */
+export const sinRelevo = (s: SincronizacionPadron, ahora = Date.now()) => s.estado === "EN_CURSO" && !s.actual && silencio(s, ahora) > SEGUNDOS_SIN_RELEVO * 1000;
+
+/** Se cortó: un paso sin latido 10 min, o 2 min entre pasos sin que arranque el siguiente. */
 export const detenida = (s: SincronizacionPadron, ahora = Date.now()) =>
-  s.estado === "EN_CURSO" && ahora - new Date(s.actualizadoEn).getTime() > MINUTOS_DETENIDA * 60_000;
+  s.estado === "EN_CURSO" && silencio(s, ahora) > (s.actual ? MINUTOS_DETENIDA * 60_000 : 2 * 60_000);
 
 /** 0 a 100. Los 2 × totalTramos pasos pesan lo mismo; dentro de un paso, leer es el 60 % y subir el 40 %. */
 export function porcentaje(s: SincronizacionPadron): number {

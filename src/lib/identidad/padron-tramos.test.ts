@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { deflateRawSync, gunzipSync } from "node:zlib";
 import { comprimir, inicioDeflate, juntar, repartir, TRAMOS, type Catalogo } from "./padron-tramos";
-import { porcentaje, type SincronizacionPadron } from "./padron-sync";
+import { detenida, porcentaje, sinRelevo, type SincronizacionPadron } from "./padron-sync";
 
 /** Un zip de una sola entrada deflate, como el de SUNAT. */
 function zipDe(texto: string): Buffer {
@@ -104,6 +104,21 @@ describe("padrón por tramos", () => {
 
   it("comprime ordenado y sin repetidos", () => {
     assert.equal(gunzipSync(comprimir(["b", "a", "b"])).toString(), "a\nb\n");
+  });
+
+  it("relevo: entre pasos se empuja al minuto y se da por detenida a los 2; con un paso corriendo, a los 10", () => {
+    const t = Date.parse("2026-12-03T13:24:00Z");
+    const hace = (s: number) => new Date(t - s * 1000).toISOString();
+    const entre = { estado: "EN_CURSO", actual: null, actualizadoEn: hace(30) } as unknown as SincronizacionPadron;
+    assert.equal(sinRelevo(entre, t), false);
+    assert.equal(sinRelevo({ ...entre, actualizadoEn: hace(61) }, t), true);
+    assert.equal(detenida({ ...entre, actualizadoEn: hace(61) }, t), false);
+    assert.equal(detenida({ ...entre, actualizadoEn: hace(121) }, t), true);
+    const corriendo = { ...entre, actual: { etapa: "REPARTIR", tramo: 1, fase: "LEYENDO", hechos: 1, total: 2 }, actualizadoEn: hace(300) } as SincronizacionPadron;
+    assert.equal(sinRelevo(corriendo, t), false);
+    assert.equal(detenida(corriendo, t), false);
+    assert.equal(detenida({ ...corriendo, actualizadoEn: hace(601) }, t), true);
+    assert.equal(sinRelevo({ ...entre, estado: "PAUSADO", actualizadoEn: hace(999) }, t), false);
   });
 
   it("porcentaje de la barra", () => {

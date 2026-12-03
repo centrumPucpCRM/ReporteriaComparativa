@@ -58,19 +58,39 @@ export function tokenPaso(): string {
   return createHmac("sha256", base).update("identidad/padron/paso").digest("hex");
 }
 
-/** Lanza el siguiente paso en una ejecución nueva (con su propio tiempo). Solo espera la respuesta 202. */
-export async function relanzarPaso(origen: string): Promise<void> {
+/**
+ * A qué URL llamar para el siguiente paso. En producción, el dominio de producción del proyecto (variable de sistema
+ * de Vercel): la URL propia de cada despliegue puede estar protegida (Deployment Protection) y responder 401.
+ */
+function baseRelevo(origen: string): string {
+  const prod = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (process.env.VERCEL_ENV === "production" && prod) return `https://${prod.replace(/^https?:\/\//, "")}`;
+  return origen;
+}
+
+/**
+ * Lanza el siguiente paso en una ejecución nueva (con su propio tiempo). Solo espera la respuesta 202. Si falla, lo
+ * deja anotado en el estado (`relevo`) para verlo en la pantalla; la pantalla abierta lo vuelve a intentar sola.
+ */
+export async function relanzarPaso(origen: string): Promise<{ ok: boolean; detalle: string }> {
+  const url = `${baseRelevo(origen)}/api/identidad/padron/paso`;
+  let detalle = "";
   try {
-    const r = await fetch(`${origen}/api/identidad/padron/paso`, {
+    const r = await fetch(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${tokenPaso()}` },
       cache: "no-store",
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(20_000),
     });
-    if (!r.ok) console.error(`[identidad/padron] El siguiente paso respondió ${r.status}`);
+    if (r.ok) return { ok: true, detalle: `${url} respondió ${r.status}` };
+    detalle = `${url} respondió ${r.status} ${(await r.text().catch(() => "")).slice(0, 160)}`.trim();
   } catch (e) {
-    console.error("[identidad/padron] No se pudo lanzar el siguiente paso:", mensaje(e));
+    detalle = `${url}: ${mensaje(e)}`;
   }
+  console.error("[identidad/padron] No se pudo lanzar el siguiente paso:", detalle);
+  const s = await leerSincronizacion().catch(() => null);
+  if (s?.estado === "EN_CURSO" && !s.actual) await guardar({ ...s, relevo: { en: ahora(), detalle } }).catch(() => {});
+  return { ok: false, detalle };
 }
 
 /* ── SUNAT ───────────────────────────────────────────────────────────────── */
@@ -258,12 +278,12 @@ async function conLatido<T>(s: SincronizacionPadron, avance: { valor: NonNullabl
   let enVuelo: Promise<void> | null = null;
   const latido = setInterval(() => {
     if (enVuelo) return;
-    enVuelo = guardar({ ...s, actual: { ...avance.valor } })
+    enVuelo = guardar({ ...s, relevo: null, actual: { ...avance.valor } })
       .catch((e) => console.error("[identidad/padron] latido:", mensaje(e)))
       .finally(() => (enVuelo = null));
   }, LATIDO_MS);
   try {
-    await guardar({ ...s, actual: { ...avance.valor } });
+    await guardar({ ...s, relevo: null, actual: { ...avance.valor } });
     return await trabajo();
   } finally {
     clearInterval(latido);

@@ -10,6 +10,7 @@ import {
   guardarConfigPadron,
   iniciarSincronizacion,
   leerConfigPadron,
+  leerSincronizacion,
   ordenar,
   reanudar,
   relanzarPaso,
@@ -17,7 +18,7 @@ import {
   type ConfigPadron,
   type RevisionSunat,
 } from "@/lib/identidad/sincronizar-padron";
-import type { SincronizacionPadron } from "@/lib/identidad/padron-sync";
+import { sinRelevo, type SincronizacionPadron } from "@/lib/identidad/padron-sync";
 
 async function origenApp(): Promise<string> {
   const h = await headers();
@@ -52,6 +53,18 @@ export async function actualizarPadron(): Promise<Resultado> {
   } catch (e) {
     return { ok: false, error: mensaje(e) };
   }
+}
+
+/**
+ * La pantalla abierta llama esto si ve la actualización en curso sin paso corriendo hace más de un minuto: el relevo
+ * entre pasos falló y se lanza el siguiente desde aquí. No hace nada si ya arrancó.
+ */
+export async function empujarPadron(): Promise<{ empujado: boolean; detalle?: string }> {
+  await requireUser();
+  const s = await leerSincronizacion();
+  if (!s || !sinRelevo(s)) return { empujado: false };
+  const r = await relanzarPaso(await origenApp());
+  return { empujado: r.ok, detalle: r.detalle };
 }
 
 /** Activa o desactiva la sincronización diaria (el cron). Desactivada, solo se actualiza con el botón. */

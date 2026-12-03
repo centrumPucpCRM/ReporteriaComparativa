@@ -87,7 +87,7 @@ const leer = (obj: Record<string, unknown>, alias: string[]) => {
 };
 
 export const apiReniecConfigurada = () => !!process.env.DNI_API_URL && !!process.env.DNI_API_TOKEN;
-const nombreProveedor = () => process.env.DNI_API_NOMBRE || "API RENIEC";
+const nombreProveedor = () => process.env.DNI_API_NOMBRE || (/decolecta/i.test(process.env.DNI_API_URL ?? "") ? "Decolecta" : "API RENIEC");
 
 const tokensApi = () => (process.env.DNI_API_TOKEN ?? "").split(",").map((t) => t.trim()).filter(Boolean);
 
@@ -239,7 +239,14 @@ export function fuentesExternas(): { id: string; nombre: string; detalle: string
     { id: "ELDNI", nombre: "eldni.com", detalle: "Página web gratuita, sin token. El flujo la usa solo si no hay API configurada.", pago: false },
     ...(api
       ? tokens.map((t, i) => ({ id: `API:${i}`, nombre: `${nombreProveedor()} · token ${i + 1} (…${t.slice(-4)})`, detalle: "API con token. Gasta 1 consulta de su cuota.", pago: true }))
-      : [{ id: "API", nombre: `${nombreProveedor()} (API con token)`, detalle: "No configurada: faltan DNI_API_URL o DNI_API_TOKEN.", pago: true }]),
+      : [
+          {
+            id: "API",
+            nombre: "Decolecta u otra API de DNI (con token)",
+            detalle: "No configurada en este servidor: faltan DNI_API_URL y DNI_API_TOKEN en las variables de entorno (en Vercel: Settings → Environment Variables).",
+            pago: true,
+          },
+        ]),
   ];
 }
 
