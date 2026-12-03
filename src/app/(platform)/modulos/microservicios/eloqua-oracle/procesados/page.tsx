@@ -1,32 +1,67 @@
+import { ESTADO_ESTILO, type EstadoSolicitud } from "@/lib/eloqua-oracle";
 import { leerAmbiente, listarSolicitudes } from "../_lib/repo";
 import { AvisoError, BASE, Encabezado, Paginador, TablaSolicitudes } from "../_components/ui";
 
 export const dynamic = "force-dynamic";
 
 const PAGE_SIZE = 50;
+const TODOS = Object.keys(ESTADO_ESTILO) as EstadoSolicitud[];
 
-export default async function ProcesadosPage({ searchParams }: { searchParams: Promise<{ page?: string }> }) {
-  const page = Number((await searchParams).page) || 1;
+/**
+ * Todas las solicitudes que llegaron, con su estado, y un buscador por DNI, correo o celular (también nombre).
+ * Es la única lista del menú junto al Resumen (dashboard) y el Contrato Eloqua (03/12/2026).
+ */
+export default async function ProcesadosPage({ searchParams }: { searchParams: Promise<{ page?: string; q?: string; estado?: string }> }) {
+  const sp = await searchParams;
+  const page = Number(sp.page) || 1;
+  const q = (sp.q ?? "").trim();
+  const estado = TODOS.includes(sp.estado as EstadoSolicitud) ? (sp.estado as EstadoSolicitud) : null;
   const ambiente = await leerAmbiente();
   let datos: Awaited<ReturnType<typeof listarSolicitudes>> | null = null;
   let error: string | null = null;
   try {
-    datos = await listarSolicitudes(ambiente, { estados: ["OK", "PARCIAL"], page, pageSize: PAGE_SIZE });
+    datos = await listarSolicitudes(ambiente, { estados: estado ? [estado] : TODOS, buscar: q, page, pageSize: PAGE_SIZE });
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
+  const href = (p: number) => `${BASE}/procesados?${new URLSearchParams({ ...(q ? { q } : {}), ...(estado ? { estado } : {}), page: String(p) })}`;
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 px-4 py-8">
       <Encabezado
         titulo="Procesados"
-        descripcion="Solicitudes que terminaron el flujo. Parcial = algún programa falló; se reintenta desde Errores."
+        descripcion="Todas las solicitudes que llegaron de Eloqua, con su estado. Busca por DNI, correo o celular (o por nombre); haz clic en el número para ver su recorrido completo."
       />
+      <form method="get" action={`${BASE}/procesados`} className="flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 bg-white p-4">
+        <input
+          name="q"
+          defaultValue={q}
+          placeholder="DNI, correo o celular (p. ej. 73040421, andre@…, 925934629)"
+          className="min-w-[280px] flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:border-violet-500 focus:outline-none"
+        />
+        <select name="estado" defaultValue={estado ?? ""} className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900">
+          <option value="">Todos los estados</option>
+          {TODOS.map((e) => (
+            <option key={e} value={e}>
+              {ESTADO_ESTILO[e].label}
+            </option>
+          ))}
+        </select>
+        <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700">
+          Buscar
+        </button>
+        {(q || estado) && (
+          <a href={`${BASE}/procesados`} className="text-sm font-semibold text-violet-700 hover:underline">
+            Limpiar
+          </a>
+        )}
+        {datos && <span className="ml-auto text-sm text-gray-500">{datos.total.toLocaleString("es-PE")} solicitudes</span>}
+      </form>
       {error && <AvisoError mensaje={error} />}
       {datos && (
         <>
-          <TablaSolicitudes filas={datos.filas} vacio="Aún no hay solicitudes procesadas." />
-          <Paginador page={page} total={datos.total} pageSize={PAGE_SIZE} href={(p) => `${BASE}/procesados?page=${p}`} />
+          <TablaSolicitudes filas={datos.filas} vacio={q || estado ? "Ninguna solicitud coincide con la búsqueda." : "Aún no llegó ninguna solicitud."} />
+          <Paginador page={page} total={datos.total} pageSize={PAGE_SIZE} href={href} />
         </>
       )}
     </div>

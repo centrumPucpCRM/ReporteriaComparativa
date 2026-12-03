@@ -39,6 +39,7 @@ import { FORMULARIOS, ORDEN_FORMULARIOS, faltantes, payloadDeFormulario, type Fo
 import { BotonAccion, UmbralDni } from "./controles";
 import PruebaContactoLead, { esPasoContactoLead } from "./PruebaContactoLead";
 import PruebaInfobip from "./PruebaInfobip";
+import CorregirCodigoCrm from "./CorregirCodigoCrm";
 import PruebaPaso, { ramaIdentidad } from "./PruebaPaso";
 
 const BASE = "/modulos/microservicios/eloqua-oracle";
@@ -164,7 +165,7 @@ export default function CanvasCola({ cola: real, umbralDni, tiempos, ambiente }:
           </div>
           <div className="rounded-lg bg-amber-50 p-2 text-center">
             <div className="text-xl font-bold text-amber-800">{c?.enEspera ?? 0}</div>
-            <div className="text-[11px] text-amber-700">esperan al cliente</div>
+            <div className="text-[11px] text-amber-700">{seleccion === "CODIGO_CRM_INACTIVO" ? "esperan el código" : "esperan al cliente"}</div>
           </div>
         </div>
         {c?.muestras.length ? (
@@ -177,6 +178,7 @@ export default function CanvasCola({ cola: real, umbralDni, tiempos, ambiente }:
                 {m.estado === "EN_ESPERA" && <span className="ml-2 rounded bg-amber-100 px-1.5 text-[10px] font-semibold text-amber-800">en espera</span>}
                 {m.estado === "CODIGO_INACTIVO" && <span className="ml-2 rounded bg-orange-100 px-1.5 text-[10px] font-semibold text-orange-800">código inactivo</span>}
                 {m.motivo && <div className="line-clamp-2 text-xs text-gray-500">{m.motivo}</div>}
+                {!simulado && m.estado === "CODIGO_INACTIVO" && <CorregirCodigoCrm key={`codigo-${m.id}`} id={m.id} />}
                 {!simulado && m.estado !== "CODIGO_INACTIVO" && m.estado !== "EN_PROCESO" && (
                   <div className="mt-1">
                     <BotonAccion
@@ -206,9 +208,6 @@ export default function CanvasCola({ cola: real, umbralDni, tiempos, ambiente }:
               label={`↻ Reintentar las ${c.enEspera}`}
               confirmar={`¿Volver a validar las ${c.enEspera} solicitudes con código CRM inactivo? Pasan las que ya tengan su programa Activo en Oracle.`}
             />
-            <Link href={`${BASE}/codigo-inactivo`} className="text-sm font-semibold text-violet-700 hover:underline">
-              Ver lista →
-            </Link>
           </div>
         ) : null}
         {c?.errores && simulado ? null : c?.errores ? (

@@ -184,8 +184,36 @@ function agruparErrores(filas: Pick<Solicitud, "error_paso">[]): Resumen["errore
 export interface FiltroSolicitudes {
   estados: EstadoSolicitud[];
   paso?: string | null;
+  /** Texto a buscar: DNI, correo o celular (también nombre). Vacío = todas. */
+  buscar?: string;
   page?: number;
   pageSize?: number;
+}
+
+/**
+ * Búsqueda de la vista de solicitudes. Con «@» busca por correo; solo dígitos, por DNI (igualdad, con y sin ceros) o
+ * por celular (contiene); con letras, por nombre, apellido o parte del correo. El texto se limpia para el filtro `or` de PostgREST.
+ */
+function criterioBusqueda(texto?: string): { filtro: string; texto: string; digitos: string } | null {
+  const t = (texto ?? "").trim().replace(/[(),*"\\]/g, " ").replace(/\s+/g, " ");
+  if (!t) return null;
+  const digitos = t.replace(/\D/g, "");
+  if (t.includes("@")) return { filtro: `payload->>EmailAddress.ilike.*${t}*`, texto: t, digitos };
+  if (digitos && digitos.length === t.replace(/[\s+\-.]/g, "").length) {
+    const dnis = variantesDni(digitos);
+    const nueve = digitos.slice(-9);
+    return { filtro: [...dnis.map((d) => `dni.eq.${d}`), `payload->>MobileNumber.ilike.*${nueve}*`].join(","), texto: t, digitos };
+  }
+  return { filtro: `payload->>FirstName.ilike.*${t}*,payload->>LastName.ilike.*${t}*,payload->>EmailAddress.ilike.*${t}*`, texto: t, digitos };
+}
+
+function coincideBusqueda(s: Solicitud, b: { texto: string; digitos: string }): boolean {
+  const p = (s.payload ?? {}) as Record<string, unknown>;
+  const de = (k: string) => String(p[k] ?? "").toLowerCase();
+  const t = b.texto.toLowerCase();
+  if (t.includes("@")) return de("EmailAddress").includes(t);
+  if (b.digitos && /^[\d\s+\-.]+$/.test(b.texto)) return variantesDni(b.digitos).includes(s.dni) || de("MobileNumber").replace(/\D/g, "").includes(b.digitos.slice(-9));
+  return de("FirstName").includes(t) || de("LastName").includes(t) || de("EmailAddress").includes(t);
 }
 
 export async function listarSolicitudes(
@@ -195,10 +223,12 @@ export async function listarSolicitudes(
   const page = Math.max(1, f.page ?? 1);
   const pageSize = Math.min(200, f.pageSize ?? 50);
 
+  const b = criterioBusqueda(f.buscar);
   if (ambiente === "demo") {
     const todas = demoDetalles()
       .filter((d) => f.estados.includes(d.solicitud.estado))
-      .filter((d) => !f.paso || d.solicitud.error_paso === f.paso);
+      .filter((d) => !f.paso || d.solicitud.error_paso === f.paso)
+      .filter((d) => !b || coincideBusqueda(d.solicitud, b));
     return {
       filas: todas
         .slice((page - 1) * pageSize, page * pageSize)
@@ -214,6 +244,7 @@ export async function listarSolicitudes(
     .order("recibido_at", { ascending: false })
     .range((page - 1) * pageSize, page * pageSize - 1);
   if (f.paso) query = query.eq("error_paso", f.paso);
+  if (b) query = query.or(b.filtro);
   const { data, count, error } = await query;
   if (error) fallo(ambiente, error);
   return { filas: data, total: count ?? 0 };
