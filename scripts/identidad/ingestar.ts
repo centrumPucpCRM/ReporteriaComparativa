@@ -40,7 +40,8 @@ import {
 
 const URL_PADRON = "https://www2.sunat.gob.pe/padron_reducido_ruc.zip";
 const BUCKET = "identidad";
-const CONCURRENCIA = 16;
+// Archivos subiendo a la vez. Con 16, Supabase se saturó (03/12/2026): la plataforma no cargaba y un paso pasó los 300 s.
+const CONCURRENCIA = 4;
 const PREFIJOS = ["dni", "ruc", "nombres", "empresas"] as const;
 
 const args = process.argv.slice(2);

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CODIGO_CRM_PRUEBA, DESCRIPCION_PASO, PASOS, PASOS_CONSTRUIDOS, PASOS_INSTANTANEOS, etiquetaPaso, formatoFecha, type Ambiente, type Cola, type EtapaId, type PasoId, type TiemposReales } from "@/lib/eloqua-oracle";
+import { CODIGO_CRM_PRUEBA, DESCRIPCION_PASO, ESTADO_ESTILO, PASOS, PASOS_CONSTRUIDOS, PASOS_INSTANTANEOS, etiquetaPaso, formatoFecha, type Ambiente, type Cola, type EstadoSolicitud, type EtapaId, type InfoFicha, type PasoId, type TiemposReales } from "@/lib/eloqua-oracle";
 import { ejecutarDesde, encolarCasoPrueba, procesarCola, reintentarPaso, type CasoCola } from "../actions";
 import {
   NO_CONSTRUIDO_MS,
@@ -426,14 +426,32 @@ function fichasReales(cola: Cola): Ficha[] {
     if (!IDS_PASO.has(paso)) continue;
     for (const m of p.muestras) {
       if (m.estado === "EN_PROCESO") enProceso.add(m.dni);
-      fichas.push({ id: m.id, texto: String(m.id), en: paso as PasoId, tono: TONO_FICHA[m.estado] ?? "gris" });
+      const info = tarjetaFicha(m.id, m.dni, m.info, `${ESTADO_ESTILO[m.estado as EstadoSolicitud]?.label ?? m.estado} · ${etiquetaPaso(paso as PasoId)}`, m.motivo);
+      fichas.push({ id: m.id, texto: String(m.id), en: paso as PasoId, tono: TONO_FICHA[m.estado] ?? "gris", info });
     }
   }
   for (const s of cola.enCola) {
     const bloqueada = enProceso.has(s.dni);
-    fichas.push({ id: s.id, texto: bloqueada ? `🔒${s.id}` : String(s.id), en: "ENTRADA", tono: bloqueada ? "ambar" : "gris" });
+    const info = tarjetaFicha(s.id, s.dni, s.info, bloqueada ? "En cola · espera a otra solicitud del mismo DNI" : "En cola", null);
+    fichas.push({ id: s.id, texto: bloqueada ? `🔒${s.id}` : String(s.id), en: "ENTRADA", tono: bloqueada ? "ambar" : "gris", info });
   }
   return fichas;
+}
+
+/** Lo que dice la tarjeta al pasar el mouse por una ficha: quién es, qué programa, dónde está y por qué. */
+function tarjetaFicha(id: number, dni: string, i: InfoFicha, estado: string, motivo: string | null): NonNullable<Ficha["info"]> {
+  const recorta = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+  return {
+    titulo: `#${id} · ${recorta(i.nombre, 34)}`,
+    lineas: [
+      `DNI ${dni || "—"}`,
+      ...(i.programa ? [`Programa ${recorta(i.programa, 48)}`] : []),
+      estado,
+      ...(motivo ? [recorta(motivo.replace(/\s+/g, " "), 60)] : []),
+      ...(i.observacion ? [recorta(i.observacion, 60)] : []),
+      `Recibida ${formatoFecha(i.recibido)}`,
+    ],
+  };
 }
 
 const ESTADO_CONTEO: Partial<Record<string, "enCurso" | "errores" | "enEspera" | "fuera">> = { EN_PROCESO: "enCurso", ERROR: "errores", EN_ESPERA: "enEspera", SIN_CONTACTO: "fuera" };
@@ -473,9 +491,11 @@ function contarConVivas(cola: Cola, vivas: Map<number, FichaViva>): Map<string, 
  */
 function conVivas(fichas: Ficha[], vivas: Map<number, FichaViva>): Ficha[] {
   if (!vivas.size) return fichas;
+  // La tarjeta (quién es) sale de la cola leída; la posición, del recorrido en vivo.
+  const info = new Map(fichas.map((f) => [f.id, f.info]));
   return [
     ...fichas.filter((f) => !vivas.has(f.id)),
-    ...[...vivas].map(([id, v]): Ficha => ({ id, texto: String(id), en: v.paso, tono: TONO_FICHA[v.estado] ?? "azul", oculta: v.estado === "OK" })),
+    ...[...vivas].map(([id, v]): Ficha => ({ id, texto: String(id), en: v.paso, tono: TONO_FICHA[v.estado] ?? "azul", oculta: v.estado === "OK", info: info.get(id) })),
   ];
 }
 

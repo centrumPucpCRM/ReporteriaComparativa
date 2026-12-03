@@ -116,7 +116,9 @@ export async function obtenerCola(ambiente: Ambiente): Promise<Cola> {
   if (ambiente === "demo") {
     filas = demoDetalles().map((d) => d.solicitud);
   } else {
-    const columnas = "id, dni, estado, paso_actual, error_paso, error_motivo, recibido_at";
+    // Nombre, programa y nota salen del payload (para el tooltip de cada ficha del lienzo), sin traer el payload entero.
+    const columnas =
+      "id, dni, estado, paso_actual, error_paso, error_motivo, recibido_at, nombre:payload->>FirstName, apellido:payload->>LastName, programa:payload->>CTRSalesPrograma_c, observacion:payload->>CTRObservacion_c";
     const [vivas, fuera] = await Promise.all([
       db(ambiente)
         .from("solicitud")

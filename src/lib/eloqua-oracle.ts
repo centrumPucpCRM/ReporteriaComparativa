@@ -474,10 +474,19 @@ export interface Resumen {
 }
 
 /** Estado de toda la cola por paso (canvas del Resumen). */
+/** Lo que muestra el lienzo al pasar el mouse por una ficha: quién es sin abrirla. */
+export interface InfoFicha {
+  nombre: string;
+  programa: string;
+  recibido: string;
+  /** Nota del formulario (en las pruebas dice qué caso es). */
+  observacion: string;
+}
+
 export interface Cola {
   pendientes: number;
   /** Las primeras en espera (las más antiguas primero). */
-  enCola: { id: number; dni: string; recibido_at: string }[];
+  enCola: { id: number; dni: string; recibido_at: string; info: InfoFicha }[];
   porPaso: Record<
     string,
     {
@@ -486,12 +495,31 @@ export interface Cola {
       enEspera: number;
       /** Salieron de la cola hoy en este paso (Ningún campo válido). */
       fuera: number;
-      muestras: { id: number; dni: string; motivo: string | null; estado: EstadoSolicitud }[];
+      muestras: { id: number; dni: string; motivo: string | null; estado: EstadoSolicitud; info: InfoFicha }[];
     }
   >;
 }
 
-export type FilaCola = Pick<Solicitud, "id" | "dni" | "estado" | "paso_actual" | "error_paso" | "error_motivo" | "recibido_at">;
+export type FilaCola = Pick<Solicitud, "id" | "dni" | "estado" | "paso_actual" | "error_paso" | "error_motivo" | "recibido_at"> & {
+  /** Campos del payload traídos sueltos en la consulta de la cola (o el payload entero, en Demo y la emulación). */
+  nombre?: string | null;
+  apellido?: string | null;
+  programa?: string | null;
+  observacion?: string | null;
+  payload?: Record<string, unknown>;
+};
+
+/** Datos básicos de una fila para el tooltip de su ficha. */
+export function infoFicha(f: FilaCola): InfoFicha {
+  const de = (k: string) => (typeof f.payload?.[k] === "string" ? (f.payload[k] as string) : "");
+  const nombre = [f.nombre ?? de("FirstName"), f.apellido ?? de("LastName")].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  return {
+    nombre: nombre || "Sin nombre",
+    programa: (f.programa ?? de("CTRSalesPrograma_c")).split("::").map((c) => c.trim()).filter(Boolean).join(", "),
+    recibido: f.recibido_at,
+    observacion: (f.observacion ?? de("CTRObservacion_c")).trim(),
+  };
+}
 
 /** Agrupa las solicitudes (de la más nueva a la más antigua) por paso para el canvas del Resumen. */
 export function armarCola(filas: FilaCola[]): Cola {
@@ -502,26 +530,26 @@ export function armarCola(filas: FilaCola[]): Cola {
   for (const f of [...filas].reverse()) {
     if (f.estado === "PENDIENTE") {
       pendientes++;
-      if (enCola.length < 10) enCola.push({ id: f.id, dni: f.dni, recibido_at: f.recibido_at });
+      if (enCola.length < 10) enCola.push({ id: f.id, dni: f.dni, recibido_at: f.recibido_at, info: infoFicha(f) });
     }
     else if (f.estado === "EN_PROCESO" && f.paso_actual) {
       const p = de(f.paso_actual);
       p.enCurso++;
-      if (p.muestras.length < 10) p.muestras.push({ id: f.id, dni: f.dni, motivo: null, estado: f.estado });
+      if (p.muestras.length < 10) p.muestras.push({ id: f.id, dni: f.dni, motivo: null, estado: f.estado, info: infoFicha(f) });
     }
     else if (f.estado === "SIN_CONTACTO" && f.paso_actual) {
       const p = de(f.paso_actual);
       p.fuera++;
-      if (p.muestras.length < 10) p.muestras.push({ id: f.id, dni: f.dni, motivo: f.error_motivo, estado: f.estado });
+      if (p.muestras.length < 10) p.muestras.push({ id: f.id, dni: f.dni, motivo: f.error_motivo, estado: f.estado, info: infoFicha(f) });
     } else if ((f.estado === "EN_ESPERA" || f.estado === "CODIGO_INACTIVO") && f.paso_actual) {
       // Notificada al cliente (espera su corrección) o código CRM inactivo (espera que el programa esté Activo).
       const p = de(f.paso_actual);
       p.enEspera++;
-      if (p.muestras.length < 10) p.muestras.push({ id: f.id, dni: f.dni, motivo: f.error_motivo, estado: f.estado });
+      if (p.muestras.length < 10) p.muestras.push({ id: f.id, dni: f.dni, motivo: f.error_motivo, estado: f.estado, info: infoFicha(f) });
     } else if ((f.estado === "ERROR" || f.estado === "PARCIAL") && f.error_paso) {
       const p = de(f.error_paso);
       p.errores++;
-      if (p.muestras.length < 10) p.muestras.push({ id: f.id, dni: f.dni, motivo: f.error_motivo, estado: f.estado });
+      if (p.muestras.length < 10) p.muestras.push({ id: f.id, dni: f.dni, motivo: f.error_motivo, estado: f.estado, info: infoFicha(f) });
     }
   }
   return { pendientes, enCola, porPaso };

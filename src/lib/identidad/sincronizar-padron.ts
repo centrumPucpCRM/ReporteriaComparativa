@@ -23,7 +23,8 @@ const RUTA_CONFIG = "sync/config.json";
 /** Intermedios de la etapa 1 para la 2: `sync/tmp/b03-t11.txt.gz` = lo de la cubeta 3 para el tramo 11. */
 const DIR_TMP = "sync/tmp";
 const rutaTmp = (cubeta: number, tramo: number) => `${DIR_TMP}/b${String(cubeta).padStart(2, "0")}-t${String(tramo).padStart(2, "0")}.txt.gz`;
-const CONCURRENCIA = 16;
+// Archivos subiendo a la vez. Con 16, Supabase se saturó (03/12/2026): la plataforma no cargaba y un paso pasó los 300 s.
+const CONCURRENCIA = 4;
 const LATIDO_MS = 5_000;
 
 type Control = { id: string; orden: "PAUSAR" | "CANCELAR"; por: string | null; en: string } | null;

@@ -55,6 +55,8 @@ export interface Ficha {
   tono: "rojo" | "azul" | "gris" | "ambar" | "verde";
   /** Terminó OK: se desvanece en su último paso. */
   oculta?: boolean;
+  /** Tarjeta al pasar el mouse: quién es, sin abrirla. */
+  info?: { titulo: string; lineas: string[] };
 }
 
 const ANCHO = 760;
@@ -785,6 +787,8 @@ export default function Canvas({
   recorte?: Recorte;
 }) {
   const [abiertos, setAbiertos] = useState<Colapso>(SIN_COLAPSO);
+  /** Ficha bajo el mouse: muestra su tarjeta (quién es) sin tener que abrirla. */
+  const [sobre, setSobre] = useState<number | null>(null);
   const colapso: Colapso = comprimible && !recorte ? { regla: !abiertos.regla, infobip: !abiertos.infobip } : SIN_COLAPSO;
   // Etapa horizontal: disposición propia (coordenadas de pantalla, sin columnas ni cortes).
   const H = recorte?.horizontal ? (DISPOSICION_H[recorte.horizontal] ?? null) : null;
@@ -1248,6 +1252,8 @@ export default function Canvas({
               role={onFicha ? "button" : undefined}
               aria-label={onFicha ? `Ver el detalle de #${f.id}` : undefined}
               onClick={onFicha ? () => onFicha(fichaSel === f.id ? null : f.id) : undefined}
+              onMouseEnter={f.info ? () => setSobre(f.id) : undefined}
+              onMouseLeave={f.info ? () => setSobre((s) => (s === f.id ? null : s)) : undefined}
               className={onFicha ? "cursor-pointer" : undefined}
               style={{
                 transform: `translate(${x}px, ${y}px)`,
@@ -1268,6 +1274,31 @@ export default function Canvas({
               </text>
             </g>
           ))}
+
+          {/* Tarjeta de la ficha bajo el mouse (encima de todo, sin atrapar el mouse) */}
+          {(() => {
+            const p = posFichas.find((x) => x.f.id === sobre && x.f.info && !x.f.oculta);
+            if (!p || !p.f.info) return null;
+            const { titulo, lineas } = p.f.info;
+            const ancho = Math.max(anchoTexto(titulo, 12) + 8, ...lineas.map((l) => anchoTexto(l, 11))) + 24;
+            const alto = 30 + lineas.length * 16;
+            const x = Math.max(4, Math.min(p.x, ANCHO_VISTA - ancho - 4));
+            const abajo = p.y + ALTO_FICHA + 6;
+            const y = abajo + alto > ALTO_VISTA ? p.y - alto - 6 : abajo;
+            return (
+              <g transform={`translate(${x}, ${y})`} pointerEvents="none">
+                <rect width={ancho} height={alto} rx={8} fill="#111827" opacity={0.95} />
+                <text x={12} y={19} fontSize={12} fontWeight={700} fill="#ffffff">
+                  {titulo}
+                </text>
+                {lineas.map((l, i) => (
+                  <text key={i} x={12} y={37 + i * 16} fontSize={11} fill="#d1d5db">
+                    {l}
+                  </text>
+                ))}
+              </g>
+            );
+          })()}
         </svg>
       </div>
       </div>
