@@ -22,12 +22,17 @@ const BASE = "/modulos/microservicios/eloqua-oracle";
 
 type Resultado = { ok: true; mensaje: string } | { ok: false; error: string };
 
-async function ejecutar(fn: (ambiente: Ambiente, usuario: string) => Promise<string>): Promise<Resultado> {
+/**
+ * `revalidar = false`: no vuelve a armar la página en el servidor antes de responder. Para acciones del dashboard que ya
+ * se reflejan solas por los avisos en vivo: con Supabase lento, esa recarga dejaba el botón cargando mucho rato y
+ * encolaba la siguiente acción.
+ */
+async function ejecutar(fn: (ambiente: Ambiente, usuario: string) => Promise<string>, revalidar = true): Promise<Resultado> {
   try {
     const user = await requireUser();
     const ambiente = await repo.leerAmbiente();
     const mensaje = await fn(ambiente, user.email ?? user.id);
-    revalidatePath(BASE, "layout");
+    if (revalidar) revalidatePath(BASE, "layout");
     return { ok: true, mensaje: ambiente === "demo" ? `${mensaje} (Demo: no se guardó nada)` : mensaje };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
@@ -151,10 +156,15 @@ export async function corregirCodigoCrm(id: number, texto: string): Promise<Resu
       .map((x) => `${x.c}: ${!x.p ? "no existe en el catálogo de Oracle" : x.p.estado ? `está ${x.p.estado}` : "no tiene estado"}`);
     if (malos.length) throw new Error(`No se retomó: ${malos.join(" · ")}.`);
     if (amb === "demo") return `Demo: ${codigos.join(", ")} es válido, pero no se guarda nada`;
-    await repo.corregirCodigoCrm(amb, id, codigos, usuario);
-    await procesarDespues(amb);
+    // Ya quedó en la cola (PENDIENTE desde Validar). El evento y el proceso van después de responder.
+    const evento = await repo.corregirCodigoCrm(amb, id, codigos, usuario);
+    const origen = await origenApp();
+    after(async () => {
+      await repo.registrarEventos(amb, id, [evento]).catch((e) => console.error("[eloqua-oracle] evento de corrección:", e));
+      await procesarPendientes(amb, origen);
+    });
     return `Código corregido a ${codigos.map((c) => `${catalogo.get(c)!.nombre} (${c})`).join(", ")}: la solicitud #${id} retoma el flujo desde Validar`;
-  });
+  }, false);
 }
 
 export async function reintentarPaso(paso: string): Promise<Resultado> {

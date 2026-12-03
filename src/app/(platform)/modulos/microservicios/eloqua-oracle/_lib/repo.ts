@@ -378,7 +378,7 @@ export async function reintentar(ambiente: Ambiente, ids: number[]): Promise<num
  * CTRSalesPrograma_c, guarda el antes y el después en `payload._correcciones_codigo` (nada se borra), registra el evento
  * y la devuelve a PENDIENTE para que el flujo la retome desde Validar, que vuelve a comprobar el código.
  */
-export async function corregirCodigoCrm(ambiente: Exclude<Ambiente, "demo">, id: number, codigos: string[], usuario: string): Promise<void> {
+export async function corregirCodigoCrm(ambiente: Exclude<Ambiente, "demo">, id: number, codigos: string[], usuario: string): Promise<EventoNuevo> {
   const q = db(ambiente);
   const { data, error } = await q.from("solicitud").select("estado, payload").eq("id", id).maybeSingle();
   if (error) fallo(ambiente, error);
@@ -397,10 +397,9 @@ export async function corregirCodigoCrm(ambiente: Exclude<Ambiente, "demo">, id:
     .select("id");
   if (e2) fallo(ambiente, e2);
   if (!(hecho as unknown[]).length) throw new Error(`La solicitud #${id} cambió de estado mientras se corregía: vuelve a intentarlo.`);
-  await registrarEventos(ambiente, id, [
-    { paso: "CODIGO_CRM_INACTIVO", resultado: "OK", duracion_ms: 0, detalle: { corregido: true, antes, despues, por: usuario, motivo: `Código CRM corregido a mano: ${antes || "—"} → ${despues}. Vuelve a Validar.` } },
-  ]);
   avisar(ambiente, { id, estado: "PENDIENTE" });
+  // El evento lo registra quien llama, después de responder (para que el botón no espere).
+  return { paso: "CODIGO_CRM_INACTIVO", resultado: "OK", duracion_ms: 0, detalle: { corregido: true, antes, despues, por: usuario, motivo: `Código CRM corregido a mano: ${antes || "—"} → ${despues}. Vuelve a Validar.` } };
 }
 
 /** Reintenta todas las solicitudes que se detuvieron en un paso (botón del canvas). */
