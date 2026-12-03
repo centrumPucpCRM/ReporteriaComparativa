@@ -68,8 +68,8 @@ export type TipoError = "VALIDACION" | "TEMPORAL" | "PERMANENTE" | "AUTENTICACIO
 export const PASOS = [
   { id: "VALIDAR", label: "Validar", nivel: "solicitud" },
   { id: "CODIGO_CRM_INACTIVO", label: "Código CRM inactivo", nivel: "solicitud" },
-  { id: "VALIDAR_TELEFONO", label: "Validar teléfono", nivel: "solicitud" },
   { id: "VALIDAR_CORREO", label: "Validar correo", nivel: "solicitud" },
+  { id: "VALIDAR_TELEFONO", label: "Validar teléfono", nivel: "solicitud" },
   { id: "CONTACTO_VALIDO", label: "¿Correo o teléfono válido?", nivel: "solicitud" },
   { id: "SIN_CONTACTO_VALIDO", label: "Ningún campo válido", nivel: "solicitud" },
   { id: "VALIDAR_DNI", label: "Validar DNI", nivel: "solicitud" },
@@ -197,7 +197,7 @@ export const ETAPAS: { id: EtapaId; titulo: string; descripcion: string; pasos: 
     id: "ENTRADA",
     titulo: "Entrada",
     descripcion: "Validar, código CRM, teléfono y correo",
-    pasos: ["VALIDAR", "CODIGO_CRM_INACTIVO", "VALIDAR_TELEFONO", "VALIDAR_CORREO", "CONTACTO_VALIDO", "SIN_CONTACTO_VALIDO"],
+    pasos: ["VALIDAR", "CODIGO_CRM_INACTIVO", "VALIDAR_CORREO", "VALIDAR_TELEFONO", "CONTACTO_VALIDO", "SIN_CONTACTO_VALIDO"],
   },
   {
     id: "IDENTIDAD",

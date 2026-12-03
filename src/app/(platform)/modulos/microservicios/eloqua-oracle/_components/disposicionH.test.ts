@@ -182,7 +182,7 @@ describe("etapas horizontales (las cinco; «Todo» sigue vertical)", () => {
       for (const s of saltos) assert.equal(s, saltos[0], `${que}: ${saltos.join(", ")}`);
     };
     const { ENTRADA, LEAD, INFOBIP_CIERRE } = DISPOSICION_H as Record<string, DisposicionH>;
-    iguales((["VALIDAR", "VALIDAR_TELEFONO", "VALIDAR_CORREO", "CONTACTO_VALIDO"] as PasoId[]).map((p) => ENTRADA.pos[p]!.x), "Entrada");
+    iguales((["VALIDAR", "VALIDAR_CORREO", "VALIDAR_TELEFONO", "CONTACTO_VALIDO"] as PasoId[]).map((p) => ENTRADA.pos[p]!.x), "Entrada");
     iguales((["REGLA_VENDEDORES", "REGLA_HISTORIAL", "REGLA_ES_CRUZADA", "REGLA_ES_CVC", "REGLA_CASTIGADOS", "REGLA_GR1", "REGLA_REORDENA"] as PasoId[]).map((p) => LEAD.pos[p]!.x), "Lead, fila 1");
     iguales((["REGLA_DUENO", "REGLA_ES_LINK", "REGLA_HAY_RULETA", "REGLA_RULETA", "CREAR_LEAD", "CREAR_ACTIVIDAD", "PRIORIDAD"] as PasoId[]).map((p) => LEAD.pos[p]!.x), "Lead, fila 2");
     iguales((["INFOBIP_LLAMADA", "INFOBIP_NUMERO", "INFOBIP_PERSONA", "INFOBIP_CONVERSACION", "INFOBIP_PLANTILLA"] as PasoId[]).map((p) => INFOBIP_CIERRE.pos[p]!.x), "Infobip, fila 1");

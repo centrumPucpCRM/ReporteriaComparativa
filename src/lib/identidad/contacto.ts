@@ -21,8 +21,12 @@ import { enviarPlantillaDirecta, getDeliveryStatus, type EstadoEntrega } from "@
 export const PLANTILLA_CONFIRMACION = { nombre: "contacto_validacion_numero_v1", idioma: "es_PE" };
 /** Número de WhatsApp de Infobip desde el que sale la confirmación (uno de los NI de `Infobip_ext.colas`). */
 export const remitenteConfirmacion = () => process.env.INFOBIP_REMITENTE_CONFIRMACION?.trim() || "51993240119";
-/** En Test (y en Demo) los mensajes de prueba siempre van a este número, nunca al del lead. */
-export const TELEFONO_PRUEBA = "51991967975";
+/**
+ * En Test (y en Demo) los mensajes de prueba siempre van a este número, nunca al del lead. Es el celular del usuario
+ * (03/12/2026; antes 51991967975, que nunca confirmaba la entrega y dejaba el teléfono inválido en todas las pruebas).
+ * Se puede cambiar con `TELEFONO_VALIDACION_PRUEBA`.
+ */
+export const TELEFONO_PRUEBA = process.env.TELEFONO_VALIDACION_PRUEBA?.replace(/\D/g, "") || "51925934629";
 
 const ESPERA_ENTREGA_S = 25;
 

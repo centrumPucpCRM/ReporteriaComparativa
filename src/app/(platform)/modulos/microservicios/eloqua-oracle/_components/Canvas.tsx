@@ -60,7 +60,7 @@ export interface Ficha {
 }
 
 const ANCHO = 760;
-const ALTO = 4330;
+const ALTO = 4110;
 const EJE = 300; // x del eje central
 const LADO = 480; // x de los mini-caminos y de la rama "crear"
 const DESVIO = 150; // x del desvío "sin RUC" (por la izquierda)
@@ -72,7 +72,7 @@ export type Columnas = 1 | 2 | 3;
  * 3: desde "¿Tiene RUC?" (cruza Validar DNI → coincide) y desde la bifurcación de "¿Existe lead?"
  * (cruzan las dos ramas, naranja y verde).
  */
-const CORTES: Record<Columnas, number[]> = { 1: [], 2: [1700], 3: [980, 2135] };
+const CORTES: Record<Columnas, number[]> = { 1: [], 2: [1480], 3: [980, 1915] };
 const GAP_COL = 64; // pasillo entre columnas (por ahí van los conectores)
 const MARGEN_COL = 50; // y donde empieza cada columna después de la primera
 const ARRIBA_COL = 22; // y por donde entran los conectores a la columna siguiente
@@ -95,7 +95,7 @@ const GEOMETRIAS = new Map<string, Geometria>();
 export type Recorte = { pasos: PasoId[]; conEntrada?: boolean; cortes?: number[]; /** Etapa que se dibuja de izquierda a derecha, con su propia disposición (ver disposicionH). */ horizontal?: EtapaId };
 
 /** Dónde se parte cada etapa larga: Identidad (DNI | RUC y corrección), Lead (dos tramos de la regla, y crear lead), Infobip (mitad). */
-const CORTES_ETAPA: Partial<Record<EtapaId, number[]>> = { IDENTIDAD: [960], LEAD: [2485, 2950], INFOBIP_CIERRE: [3875] };
+const CORTES_ETAPA: Partial<Record<EtapaId, number[]>> = { IDENTIDAD: [960], LEAD: [2265, 2730], INFOBIP_CIERRE: [3655] };
 
 /** El recorte del lienzo para el detalle de una etapa. */
 export function recorteDeEtapa(id: EtapaId): Recorte {
@@ -211,11 +211,12 @@ function geometria(columnas: Columnas, recorte?: Recorte, colapso: Colapso = SIN
 /** `etiqueta`: de qué lado va el nombre. «abajo» y «arriba» solo en las etapas horizontales. */
 type Pos = { x: number; y: number; decision?: boolean; etiqueta: "izq" | "der" | "abajo" | "arriba" };
 
+// 03/12/2026: todo lo que va desde «Buscar contacto por DNI» subió 220 px (hueco de BUSCAR_RUC_POR_NOMBRE y CONFIRMAR_RUC_ORACLE, que ya no existen).
 const POS: Record<PasoId, Pos> = {
   VALIDAR: { x: EJE, y: 110, etiqueta: "izq" },
   CODIGO_CRM_INACTIVO: { x: LADO, y: 110, etiqueta: "der" },
-  VALIDAR_TELEFONO: { x: EJE, y: 195, etiqueta: "izq" },
-  VALIDAR_CORREO: { x: EJE, y: 280, etiqueta: "izq" },
+  VALIDAR_CORREO: { x: EJE, y: 195, etiqueta: "izq" },
+  VALIDAR_TELEFONO: { x: EJE, y: 280, etiqueta: "izq" },
   CONTACTO_VALIDO: { x: EJE, y: 375, decision: true, etiqueta: "izq" },
   SIN_CONTACTO_VALIDO: { x: LADO, y: 375, etiqueta: "der" },
   VALIDAR_DNI: { x: EJE, y: 520, decision: true, etiqueta: "izq" },
@@ -228,40 +229,40 @@ const POS: Record<PasoId, Pos> = {
   NOTIFICAR_RUC: { x: LADO, y: 1200, etiqueta: "der" },
   ES_CORRECCION: { x: EJE, y: 1340, decision: true, etiqueta: "izq" },
   DESATORAR_ORIGINAL: { x: LADO, y: 1410, etiqueta: "der" },
-  BUSCAR_CONTACTO: { x: EJE, y: 1750, decision: true, etiqueta: "izq" },
-  CREAR_CONTACTO: { x: LADO, y: 1850, etiqueta: "der" },
-  UNIFICAR_CONTACTOS: { x: 120, y: 1850, etiqueta: "der" },
-  ACTUALIZAR_CONTACTO: { x: 120, y: 1940, etiqueta: "der" },
-  EXISTE_LEAD: { x: EJE, y: 2050, decision: true, etiqueta: "izq" },
-  ACTUALIZAR_LEAD: { x: 120, y: 2170, etiqueta: "der" },
-  OBTENER_RDV: { x: LADO, y: 2170, etiqueta: "der" },
-  REGLA_VENDEDORES: { x: LADO, y: 2265, etiqueta: "der" },
-  REGLA_HISTORIAL: { x: LADO, y: 2350, etiqueta: "der" },
-  REGLA_ES_CRUZADA: { x: LADO, y: 2440, decision: true, etiqueta: "der" },
-  REGLA_MISMA_CARTERA: { x: EJE, y: 2440, etiqueta: "izq" },
-  REGLA_ES_CVC: { x: LADO, y: 2530, decision: true, etiqueta: "der" },
-  REGLA_CASTIGADOS: { x: LADO, y: 2620, etiqueta: "der" },
-  REGLA_GR1: { x: LADO, y: 2715, decision: true, etiqueta: "der" },
-  REGLA_REORDENA: { x: EJE, y: 2715, etiqueta: "izq" },
-  REGLA_DUENO: { x: LADO, y: 2810, decision: true, etiqueta: "der" },
-  REGLA_POR_HISTORIAL: { x: EJE, y: 2810, etiqueta: "izq" },
-  REGLA_ES_LINK: { x: LADO, y: 2905, decision: true, etiqueta: "der" },
-  REGLA_POR_LINK: { x: EJE, y: 2905, etiqueta: "izq" },
-  REGLA_HAY_RULETA: { x: LADO, y: 3000, decision: true, etiqueta: "der" },
-  REGLA_RULETA: { x: LADO, y: 3090, etiqueta: "der" },
-  CREAR_LEAD: { x: LADO, y: 3195, etiqueta: "der" },
-  CREAR_ACTIVIDAD: { x: LADO, y: 3280, etiqueta: "der" },
-  PRIORIDAD: { x: LADO, y: 3365, etiqueta: "der" },
-  INFOBIP_LLAMADA: { x: LADO, y: 3470, etiqueta: "der" },
-  INFOBIP_NUMERO: { x: LADO, y: 3560, etiqueta: "der" },
-  INFOBIP_PERSONA: { x: LADO, y: 3650, etiqueta: "der" },
-  INFOBIP_CONVERSACION: { x: LADO, y: 3740, etiqueta: "der" },
-  INFOBIP_PLANTILLA: { x: LADO, y: 3830, etiqueta: "der" },
-  INFOBIP_VINCULAR: { x: LADO, y: 3920, etiqueta: "der" },
-  INFOBIP_REPORTERIA: { x: LADO, y: 4010, etiqueta: "der" },
-  INFOBIP_ETIQUETAS: { x: LADO, y: 4100, etiqueta: "der" },
-  NOTIFICAR_CORREO: { x: EJE, y: 4200, etiqueta: "izq" },
-  FINALIZAR: { x: EJE, y: 4290, etiqueta: "izq" },
+  BUSCAR_CONTACTO: { x: EJE, y: 1530, decision: true, etiqueta: "izq" },
+  CREAR_CONTACTO: { x: LADO, y: 1630, etiqueta: "der" },
+  UNIFICAR_CONTACTOS: { x: 120, y: 1630, etiqueta: "der" },
+  ACTUALIZAR_CONTACTO: { x: 120, y: 1720, etiqueta: "der" },
+  EXISTE_LEAD: { x: EJE, y: 1830, decision: true, etiqueta: "izq" },
+  ACTUALIZAR_LEAD: { x: 120, y: 1950, etiqueta: "der" },
+  OBTENER_RDV: { x: LADO, y: 1950, etiqueta: "der" },
+  REGLA_VENDEDORES: { x: LADO, y: 2045, etiqueta: "der" },
+  REGLA_HISTORIAL: { x: LADO, y: 2130, etiqueta: "der" },
+  REGLA_ES_CRUZADA: { x: LADO, y: 2220, decision: true, etiqueta: "der" },
+  REGLA_MISMA_CARTERA: { x: EJE, y: 2220, etiqueta: "izq" },
+  REGLA_ES_CVC: { x: LADO, y: 2310, decision: true, etiqueta: "der" },
+  REGLA_CASTIGADOS: { x: LADO, y: 2400, etiqueta: "der" },
+  REGLA_GR1: { x: LADO, y: 2495, decision: true, etiqueta: "der" },
+  REGLA_REORDENA: { x: EJE, y: 2495, etiqueta: "izq" },
+  REGLA_DUENO: { x: LADO, y: 2590, decision: true, etiqueta: "der" },
+  REGLA_POR_HISTORIAL: { x: EJE, y: 2590, etiqueta: "izq" },
+  REGLA_ES_LINK: { x: LADO, y: 2685, decision: true, etiqueta: "der" },
+  REGLA_POR_LINK: { x: EJE, y: 2685, etiqueta: "izq" },
+  REGLA_HAY_RULETA: { x: LADO, y: 2780, decision: true, etiqueta: "der" },
+  REGLA_RULETA: { x: LADO, y: 2870, etiqueta: "der" },
+  CREAR_LEAD: { x: LADO, y: 2975, etiqueta: "der" },
+  CREAR_ACTIVIDAD: { x: LADO, y: 3060, etiqueta: "der" },
+  PRIORIDAD: { x: LADO, y: 3145, etiqueta: "der" },
+  INFOBIP_LLAMADA: { x: LADO, y: 3250, etiqueta: "der" },
+  INFOBIP_NUMERO: { x: LADO, y: 3340, etiqueta: "der" },
+  INFOBIP_PERSONA: { x: LADO, y: 3430, etiqueta: "der" },
+  INFOBIP_CONVERSACION: { x: LADO, y: 3520, etiqueta: "der" },
+  INFOBIP_PLANTILLA: { x: LADO, y: 3610, etiqueta: "der" },
+  INFOBIP_VINCULAR: { x: LADO, y: 3700, etiqueta: "der" },
+  INFOBIP_REPORTERIA: { x: LADO, y: 3790, etiqueta: "der" },
+  INFOBIP_ETIQUETAS: { x: LADO, y: 3880, etiqueta: "der" },
+  NOTIFICAR_CORREO: { x: EJE, y: 3980, etiqueta: "izq" },
+  FINALIZAR: { x: EJE, y: 4070, etiqueta: "izq" },
 };
 
 /** Los INFOBIP_* son una sola llamada a InfobipExt: se agrupan en un recuadro. */
@@ -402,12 +403,12 @@ function construirAristas(): Arista[] {
     etiqueta: { texto: "inactivo", x: (va.x + R + LADO - R) / 2, y: va.y - 8 },
   });
   terminal("CODIGO_CRM_INACTIVO");
-  recta("VALIDAR", "VALIDAR_TELEFONO");
+  recta("VALIDAR", "VALIDAR_CORREO");
   const marca = (de: PasoId, a: PasoId, texto: string) =>
     recta(de, a, "base", { etiqueta: { texto, x: EJE + 10, y: (abajo(de) + arriba(a)) / 2 + 4, ancla: "start" } });
-  // Corren a la par; se dibuja primero el teléfono porque termina antes (la ficha espera el resto en el correo).
-  marca("VALIDAR_TELEFONO", "VALIDAR_CORREO", "telefono_valido = true / false");
-  marca("VALIDAR_CORREO", "CONTACTO_VALIDO", "correo_valido = true / false");
+  // Corren a la par; se dibuja primero el correo y después el teléfono (la ficha espera el resto en el teléfono).
+  marca("VALIDAR_CORREO", "VALIDAR_TELEFONO", "correo_valido = true / false");
+  marca("VALIDAR_TELEFONO", "CONTACTO_VALIDO", "telefono_valido = true / false");
 
   // Ninguno de los dos válido: no hay cómo contactarlo → "Ningún campo válido" y sale de la cola.
   const cv = POS.CONTACTO_VALIDO;

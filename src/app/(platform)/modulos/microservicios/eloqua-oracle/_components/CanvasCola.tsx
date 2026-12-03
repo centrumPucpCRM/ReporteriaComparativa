@@ -147,7 +147,7 @@ export default function CanvasCola({ cola: real, umbralDni, tiempos, ambiente }:
     const rama = ramaIdentidad(seleccion);
     // Rama RUC → Validar RUC (el DNI ya pasó) · rama de contacto → Validar correo · cualquier otra → Validar DNI.
     const destino =
-      rama === "RUC" ? "VALIDAR_RUC" : rama === "TELEFONO" || rama === "CONTACTO" ? "VALIDAR_TELEFONO" : rama === "CORREO" ? "VALIDAR_CORREO" : "VALIDAR_DNI";
+      rama === "RUC" ? "VALIDAR_RUC" : rama === "TELEFONO" ? "VALIDAR_TELEFONO" : rama === "CORREO" || rama === "CONTACTO" ? "VALIDAR_CORREO" : "VALIDAR_DNI";
     contenido = (
       <>
         <h4 className="font-bold text-gray-900">{seleccion === "CONFIRMAR_DNI_ORACLE" ? etiquetaDni : etiquetaPaso(seleccion)}</h4>

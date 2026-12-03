@@ -23,7 +23,7 @@ export type PasoInicio = "VALIDAR_CORREO" | "VALIDAR_TELEFONO" | "VALIDAR_DNI" |
 const QUE_DESDE: Record<PasoInicio, QuePrueba> = { VALIDAR_CORREO: "TODO", VALIDAR_TELEFONO: "TODO", VALIDAR_DNI: "AMBOS", VALIDAR_RUC: "RUC" };
 
 /** Paso que sigue a una prueba unitaria de correo o teléfono. */
-const SIGUIENTE_MARCA: Partial<Record<string, string>> = { VALIDAR_TELEFONO: "VALIDAR_CORREO", VALIDAR_CORREO: "CONTACTO_VALIDO" };
+const SIGUIENTE_MARCA: Partial<Record<string, string>> = { VALIDAR_CORREO: "VALIDAR_TELEFONO", VALIDAR_TELEFONO: "CONTACTO_VALIDO" };
 
 /** En Test y Demo el WhatsApp de prueba va siempre al número de prueba, nunca al del lead. */
 export const telefonoPruebaDe = (ambiente: Ambiente) => (ambiente === "prod" ? undefined : TELEFONO_PRUEBA);
@@ -165,7 +165,7 @@ export function resumen(r: ResultadoIdentidad): string {
 /** Mueve una solicitud atorada a Validar correo, Validar DNI o Validar RUC y ejecuta desde ahí. */
 export async function ejecutarDesdePaso(ambiente: Ambiente, id: number, paso: PasoInicio, usuario: string, cierre: OpcionesCierre = {}): Promise<ResultadoIdentidad> {
   const que = QUE_DESDE[paso];
-  const opciones: { telefonoPrueba?: string; telefonoPrevio?: boolean; umbralDni?: number | null } = {
+  const opciones: { telefonoPrueba?: string; telefonoPrevio?: boolean; correoPrevio?: boolean; umbralDni?: number | null } = {
     telefonoPrueba: telefonoPruebaDe(ambiente),
     umbralDni: await repo.leerUmbralDni(ambiente),
   };
@@ -182,8 +182,8 @@ export async function ejecutarDesdePaso(ambiente: Ambiente, id: number, paso: Pa
     // Desde Validar RUC el DNI ya pasó antes: se usa el validado si lo hay.
     const previa = s.payload?._identidad as { nombre_oficial?: string } | undefined;
     if (paso === "VALIDAR_RUC" && previa?.nombre_oficial) lead.nombre = previa.nombre_oficial;
-    // Desde Validar correo (que va después del teléfono) se reutiliza el resultado del teléfono.
-    if (paso === "VALIDAR_CORREO" && typeof s.telefono_valido === "boolean") opciones.telefonoPrevio = s.telefono_valido;
+    // Desde Validar teléfono (que va después del correo) se reutiliza el resultado del correo.
+    if (paso === "VALIDAR_TELEFONO" && typeof s.correo_valido === "boolean") opciones.correoPrevio = s.correo_valido;
     r = await ejecutarIdentidad(lead, que, opciones);
   } catch (e) {
     const motivo = e instanceof Error ? e.message : String(e);
@@ -260,11 +260,11 @@ export async function crearYEjecutar(ambiente: Ambiente, lead: LeadPrueba, que: 
     _prueba: { creada_por: usuario, desde: "plataforma" },
   };
   const contacto = ["CORREO", "TELEFONO", "CONTACTO", "TODO"].includes(que);
-  const inicio: PasoInicio = que === "CORREO" ? "VALIDAR_CORREO" : contacto ? "VALIDAR_TELEFONO" : que === "RUC" ? "VALIDAR_RUC" : "VALIDAR_DNI";
+  const inicio: PasoInicio = que === "TELEFONO" ? "VALIDAR_TELEFONO" : contacto ? "VALIDAR_CORREO" : que === "RUC" ? "VALIDAR_RUC" : "VALIDAR_DNI";
   const s = await repo.crearSolicitudPrueba(ambiente, dni, payload, inicio);
   // VALIDAR corre de verdad; los pasos de contacto también si se pidieron, si no quedan como no ejecutados.
   const entrada = await validarEntrada(payload);
-  const previos = (contacto ? [] : (["VALIDAR_TELEFONO", "VALIDAR_CORREO", "CONTACTO_VALIDO"] as const)).map((paso) => ({
+  const previos = (contacto ? [] : (["VALIDAR_CORREO", "VALIDAR_TELEFONO", "CONTACTO_VALIDO"] as const)).map((paso) => ({
     paso,
     resultado: "OMITIDO" as const,
     duracion_ms: 0,

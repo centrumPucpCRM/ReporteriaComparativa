@@ -205,8 +205,8 @@ function entrada(): DisposicionH {
   const YT = yTerminal(Y2);
   const pos: Partial<Record<PasoId, PosH>> = {
     VALIDAR: { x: 330, y: Y1, etiqueta: "arriba" },
-    VALIDAR_TELEFONO: { x: 620, y: Y1, etiqueta: "arriba" },
-    VALIDAR_CORREO: { x: 910, y: Y1, etiqueta: "arriba" },
+    VALIDAR_CORREO: { x: 620, y: Y1, etiqueta: "arriba" },
+    VALIDAR_TELEFONO: { x: 910, y: Y1, etiqueta: "arriba" },
     CONTACTO_VALIDO: { x: 1200, y: Y1, decision: true, etiqueta: "arriba" },
     CODIGO_CRM_INACTIVO: { x: 330, y: Y2, etiqueta: "der" },
     SIN_CONTACTO_VALIDO: { x: 1200, y: Y2, etiqueta: "der" },
@@ -214,10 +214,10 @@ function entrada(): DisposicionH {
   const f = trazos(pos);
   f.baja("VALIDAR", "CODIGO_CRM_INACTIVO", "rojo", "inactivo", usada("CODIGO_CRM_INACTIVO"));
   f.termina("CODIGO_CRM_INACTIVO", "ambar", YT);
-  // Teléfono y correo corren a la par: primero el teléfono, que termina antes.
-  f.fila("VALIDAR", "VALIDAR_TELEFONO", "base");
-  f.fila("VALIDAR_TELEFONO", "VALIDAR_CORREO", "base", "telefono_valido = true / false");
-  f.fila("VALIDAR_CORREO", "CONTACTO_VALIDO", "base", "correo_valido = true / false");
+  // Correo y teléfono corren a la par; se dibujan en ese orden.
+  f.fila("VALIDAR", "VALIDAR_CORREO", "base");
+  f.fila("VALIDAR_CORREO", "VALIDAR_TELEFONO", "base", "correo_valido = true / false");
+  f.fila("VALIDAR_TELEFONO", "CONTACTO_VALIDO", "base", "telefono_valido = true / false");
   f.baja("CONTACTO_VALIDO", "SIN_CONTACTO_VALIDO", "rojo", "no · ninguno", usada("SIN_CONTACTO_VALIDO"));
   f.termina("SIN_CONTACTO_VALIDO", "rojo", YT);
   const cv = f.p("CONTACTO_VALIDO");

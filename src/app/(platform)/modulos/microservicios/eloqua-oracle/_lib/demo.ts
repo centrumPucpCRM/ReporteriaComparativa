@@ -95,15 +95,6 @@ type Def = {
 function marcas({ correo = true, telefono = true } = {}): Def["eventos"] {
   return [
     [
-      "VALIDAR_TELEFONO",
-      "OK",
-      null,
-      telefono ? 4200 : 30000,
-      telefono
-        ? { valido: true, mensaje_prueba: "enviado", entrega: "DELIVERED" }
-        : { valido: false, mensaje_prueba: "enviado", entrega: "UNDELIVERABLE", motivo: "Sin confirmación de entrega en 30 s" },
-    ],
-    [
       "VALIDAR_CORREO",
       "OK",
       null,
@@ -111,6 +102,15 @@ function marcas({ correo = true, telefono = true } = {}): Def["eventos"] {
       correo
         ? { valido: true, sintaxis: true, dominio_mx: true, buzon: "existe" }
         : { valido: false, sintaxis: true, dominio_mx: false, motivo: "El dominio no recibe correo (sin registro MX)" },
+    ],
+    [
+      "VALIDAR_TELEFONO",
+      "OK",
+      null,
+      telefono ? 4200 : 30000,
+      telefono
+        ? { valido: true, mensaje_prueba: "enviado", entrega: "DELIVERED" }
+        : { valido: false, mensaje_prueba: "enviado", entrega: "UNDELIVERABLE", motivo: "Sin confirmación de entrega en 30 s" },
     ],
     ["CONTACTO_VALIDO", "OK", null, 1, { correo_valido: correo, telefono_valido: telefono, sigue: correo || telefono }],
   ];

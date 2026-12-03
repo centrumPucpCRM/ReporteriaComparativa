@@ -83,9 +83,9 @@ export interface Caso {
   trasPasar?: PasoId[];
 }
 
-const INICIO: PasoId[] = ["VALIDAR", "VALIDAR_TELEFONO", "VALIDAR_CORREO", "CONTACTO_VALIDO", "VALIDAR_DNI"];
+const INICIO: PasoId[] = ["VALIDAR", "VALIDAR_CORREO", "VALIDAR_TELEFONO", "CONTACTO_VALIDO", "VALIDAR_DNI"];
 /** Antes de la rama real cuando correo y teléfono se emulan (válidos). */
-const ANTES_DE_IDENTIDAD: PasoId[] = ["VALIDAR", "VALIDAR_TELEFONO", "VALIDAR_CORREO", "CONTACTO_VALIDO"];
+const ANTES_DE_IDENTIDAD: PasoId[] = ["VALIDAR", "VALIDAR_CORREO", "VALIDAR_TELEFONO", "CONTACTO_VALIDO"];
 const HASTA_CONTACTO: PasoId[] = ["TIENE_RUC", "ES_CORRECCION", "BUSCAR_CONTACTO"];
 const INFOBIP: PasoId[] = [
   "INFOBIP_LLAMADA",
@@ -136,7 +136,7 @@ const CASOS: Caso[] = [
     dni: "70123456",
     llega: 0,
     descripcion: "Correo y teléfono inválidos: sale de la cola (emulado)",
-    camino: ["VALIDAR", "VALIDAR_TELEFONO", "VALIDAR_CORREO", "CONTACTO_VALIDO", "SIN_CONTACTO_VALIDO"],
+    camino: ["VALIDAR", "VALIDAR_CORREO", "VALIDAR_TELEFONO", "CONTACTO_VALIDO", "SIN_CONTACTO_VALIDO"],
     fin: "SIN_CONTACTO",
     motivo: "Correo con dominio inexistente (gmial.con) y el WhatsApp no confirmó la entrega en 25 s",
     invalidos: ["VALIDAR_TELEFONO", "VALIDAR_CORREO"],
@@ -422,10 +422,10 @@ function entrar(f: FilaSimulada, i: number, sim: Simulacion, ms: number) {
   }
   const invalidos = casoDe(sim, f.id).invalidos ?? [];
   let d = duracionPaso(paso, invalidos.includes(paso), sim.tiempos);
-  // Teléfono y correo corren a la par: en el correo solo se espera lo que le falta después del teléfono.
-  if (paso === "VALIDAR_CORREO" && f.camino[i - 1] === "VALIDAR_TELEFONO" && d.fuente === "real") {
-    const tel = duracionPaso("VALIDAR_TELEFONO", invalidos.includes("VALIDAR_TELEFONO"), sim.tiempos);
-    if (tel.fuente === "real") d = { ...d, ms: Math.max(MIN_VISIBLE_MS, d.ms - tel.ms) };
+  // Correo y teléfono corren a la par: en el teléfono solo se espera lo que le falta después del correo.
+  if (paso === "VALIDAR_TELEFONO" && f.camino[i - 1] === "VALIDAR_CORREO" && d.fuente === "real") {
+    const correo = duracionPaso("VALIDAR_CORREO", invalidos.includes("VALIDAR_CORREO"), sim.tiempos);
+    if (correo.fuente === "real") d = { ...d, ms: Math.max(MIN_VISIBLE_MS, d.ms - correo.ms) };
   }
   f.dur = d.ms;
   f.restante = d.ms;
@@ -451,7 +451,7 @@ function abrir(f: FilaSimulada, ms: number) {
  * lead e InfobipExt (solo con `ejecutarReal`).
  */
 export type EtapaReal = "VALIDAR" | "AMBOS" | "TODO" | "ESCRITURA";
-const PRIMER_PASO: Record<EtapaReal, PasoId> = { VALIDAR: "VALIDAR", AMBOS: "VALIDAR_DNI", TODO: "VALIDAR_TELEFONO", ESCRITURA: "BUSCAR_CONTACTO" };
+const PRIMER_PASO: Record<EtapaReal, PasoId> = { VALIDAR: "VALIDAR", AMBOS: "VALIDAR_DNI", TODO: "VALIDAR_CORREO", ESCRITURA: "BUSCAR_CONTACTO" };
 
 /** Lo que la identidad le deja a la escritura: el correo solo se escribe si pasó la prueba; DNI y nombre, si se validaron. */
 export interface PrevioEscritura {

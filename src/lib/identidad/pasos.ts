@@ -559,21 +559,22 @@ export async function validarContacto(
   const obs = observador.getStore();
   const probarTelefono = opciones.telefonoPrevio === undefined;
   const probarCorreoAhora = opciones.correoPrevio === undefined;
-  obs?.inicio(probarTelefono ? "VALIDAR_TELEFONO" : "VALIDAR_CORREO");
-  const [t, c] = await Promise.all([
-    probarTelefono
-      ? validarTelefono(lead, opciones.telefonoPrueba).then((r) => {
+  // Corren a la par, pero se avisan en orden: primero el correo, después el teléfono (pedido del usuario, 03/12/2026).
+  obs?.inicio(probarCorreoAhora ? "VALIDAR_CORREO" : "VALIDAR_TELEFONO");
+  const [c, t] = await Promise.all([
+    probarCorreoAhora
+      ? validarCorreo(lead).then((r) => {
           obs?.fin(r.evento);
-          if (probarCorreoAhora) obs?.inicio("VALIDAR_CORREO");
+          if (probarTelefono) obs?.inicio("VALIDAR_TELEFONO");
           return r;
         })
       : null,
-    probarCorreoAhora ? validarCorreo(lead) : null,
+    probarTelefono ? validarTelefono(lead, opciones.telefonoPrueba) : null,
   ]);
-  // El correo se avisa al final aunque haya terminado antes que el teléfono.
-  if (c) obs?.fin(c.evento);
-  if (t) eventos.push(t.evento);
+  // El teléfono se avisa al final aunque haya terminado antes que el correo.
+  if (t) obs?.fin(t.evento);
   if (c) eventos.push(c.evento);
+  if (t) eventos.push(t.evento);
   const telefonoValido = t ? t.valido : opciones.telefonoPrevio!;
   const correoValido = c ? c.valido : opciones.correoPrevio!;
   const previo = { ...(c ? {} : { correo: "resultado anterior de la solicitud" }), ...(t ? {} : { telefono: "resultado anterior de la solicitud" }) };
