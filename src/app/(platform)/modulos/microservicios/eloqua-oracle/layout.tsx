@@ -25,7 +25,7 @@ const ICON_CONTRATO =icon("M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586
 
 const AVISO_AMBIENTE = {
   prod: null,
-  test: "Ambiente de pruebas: los datos vienen del sandbox de Oracle.",
+  test: "Ambiente de pruebas: la cola es aparte, pero Oracle es uno solo. Lo que se cree aquí es real.",
   demo: "Datos de ejemplo para recorrer el módulo. No son reales y las acciones no guardan nada.",
 } as const;
 
@@ -53,13 +53,22 @@ export default async function EloquaOracleLayout({ children }: { children: React
             { label: "Errores", href: `${BASE}/errores`, icon: ICON_ERROR },
             { label: "En espera del cliente", href: `${BASE}/en-espera`, icon: ICON_ESPERA },
             { label: "Ningún campo válido", href: `${BASE}/sin-contacto`, icon: ICON_SIN_CONTACTO },
+            { label: "Código CRM inactivo", href: `${BASE}/codigo-inactivo`, icon: ICON_SIN_CONTACTO },
             { label: "Buscar por DNI", href: `${BASE}/dni`, icon: ICON_DNI },
             { label: "Duplicados", href: `${BASE}/duplicados`, icon: ICON_DUPLICADOS },
+            { label: "Auditoría de regla de ventas", href: `${BASE}/auditoria-regla`, icon: ICON_CONTRATO },
           ],
         },
         {
           label: "PRUEBAS",
           views: [{ label: "Probar DNI / RUC", href: `${BASE}/probar`, icon: ICON_PROBAR }],
+        },
+        {
+          label: "IDENTIDAD",
+          views: [
+            { label: "Padrón de SUNAT", href: `${BASE}/padron`, icon: ICON_DNI },
+            { label: "Fuentes de DNI / RUC", href: `${BASE}/fuentes`, icon: ICON_PROBAR },
+          ],
         },
         {
           label: "CONFIGURACIÓN",

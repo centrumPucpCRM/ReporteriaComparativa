@@ -1,0 +1,176 @@
+/**
+ * Procesa la cola Eloqua → Oracle en Vercel (server-only), igual en Prod y Test: identidad y, si pasa,
+ * contacto, lead e Infobip. Cada paso queda en Supabase, así el avance sobrevive a recargar la página.
+ *
+ * Se lanza con `after()` al recibir una solicitud o al reintentar. reclamar_solicitud garantiza que nunca
+ * corran dos del mismo DNI; la que tuvo que esperar la toma quien termine la primera.
+ */
+import { createHmac } from "node:crypto";
+import { PASOS, campoPayload, type Ambiente, type PasoId, type Solicitud, type TipoError } from "@/lib/eloqua-oracle";
+import type { EventoPaso } from "@/lib/identidad/pasos";
+import { avisosEnviados } from "./aviso";
+import { ejecutarFlujoReal } from "./flujo-real";
+import { etapaIdentidad } from "./identidad";
+import { TELEFONO_PRUEBA } from "./infobip";
+import * as repo from "./repo";
+
+type AmbienteReal = Exclude<Ambiente, "demo">;
+
+/** No se toma una solicitud nueva pasado este tiempo: una completa puede tardar hasta unos 230 s y el límite es 300 s. */
+const TOPE_PARA_TOMAR_MS = 60_000;
+/** En local no hay límite de tiempo: se sigue con la cola sin relanzar. */
+const EN_VERCEL = !!process.env.VERCEL;
+
+/**
+ * Token del relanzamiento interno: un HMAC del service role, que ya está en el servidor. No depende de
+ * ninguna variable extra y nunca viaja la clave en sí.
+ */
+export function tokenRelanzar(): string {
+  const base = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? "";
+  if (!base) throw new Error("Falta SUPABASE_SERVICE_ROLE_KEY");
+  return createHmac("sha256", base).update("eloqua-oracle/procesar").digest("hex");
+}
+/** Más que cualquier ejecución: lo que siga EN_PROCESO después de esto se cortó. */
+const MINUTOS_HUERFANA = 10;
+
+const NIVEL = Object.fromEntries(PASOS.map((p) => [p.id, p.nivel])) as Record<PasoId, "solicitud" | "programa">;
+const TIPOS_ERROR: TipoError[] = ["VALIDACION", "TEMPORAL", "PERMANENTE", "AUTENTICACION"];
+const mensaje = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Oracle es uno solo (no hay ambiente de prueba): hasta quitar el candado, solo corre con el celular de prueba. */
+function candado(s: Solicitud): string | null {
+  const celular = campoPayload(s.payload, "MobileNumber").replace(/\D/g, "");
+  return celular.endsWith(TELEFONO_PRUEBA.slice(-9)) ? null : "Candado activo: por ahora solo se procesan solicitudes con el celular de prueba. No se envió nada ni se tocó Oracle.";
+}
+
+async function etapaLeads(ambiente: AmbienteReal, s: Solicitud): Promise<void> {
+  const identidad = s.payload._identidad as { dni?: string; nombres?: string; apellido_paterno?: string; apellido_materno?: string } | undefined;
+  const yaListos = (await repo.programasDeSolicitud(ambiente, s.id)).filter((p) => p.estado === "OK");
+
+  // Los eventos se escriben en orden aunque el flujo no espere a cada uno.
+  let cadena: Promise<void> = Promise.resolve();
+  let errorGuardando: unknown = null;
+  const enOrden = (f: () => Promise<void>) => {
+    cadena = cadena.then(f).catch((e) => void (errorGuardando ??= e));
+  };
+  let programa: { id: number; codigo: string } | null = null;
+  const ids = new Map<string, number>();
+  let orden = yaListos.length;
+
+  const r = await ejecutarFlujoReal(
+    {
+      dni: identidad?.dni || s.dni,
+      programa: campoPayload(s.payload, "CTRSalesPrograma_c"),
+      correo: campoPayload(s.payload, "EmailAddress"),
+      correoValido: s.correo_valido ?? null,
+      telefonoValido: s.telefono_valido ?? null,
+      identidad: identidad?.nombres ? { dni: identidad.dni || s.dni, nombres: identidad.nombres, apellidoPaterno: identidad.apellido_paterno ?? "", apellidoMaterno: identidad.apellido_materno ?? "" } : null,
+      tipoAccion: campoPayload(s.payload, "CTRTipoDeAccion_c"),
+      rdvLink: campoPayload(s.payload, "CTREloquaRDV_c"),
+      payload: s.payload,
+      omitirProgramas: yaListos.map((p) => p.codigo_crm),
+    },
+    {
+      programa: async (codigo) => {
+        await cadena;
+        const id = await repo.iniciarPrograma(ambiente, s.id, codigo, orden++);
+        ids.set(codigo, id);
+        programa = { id, codigo };
+      },
+      inicio: (paso) => {
+        const actual = programa;
+        enOrden(async () => {
+          await repo.actualizarSolicitud(ambiente, s.id, { paso_actual: paso });
+          if (actual && NIVEL[paso] === "programa") await repo.actualizarPrograma(ambiente, actual.id, { paso_actual: paso });
+        });
+      },
+      fin: (evento: EventoPaso) => {
+        const actual = programa;
+        enOrden(() => repo.registrarEventoPrograma(ambiente, s.id, NIVEL[evento.paso] === "programa" ? (actual?.id ?? null) : null, evento));
+      },
+      duplicado: (registro) => enOrden(() => repo.guardarDuplicado(ambiente, s.id, identidad?.dni || s.dni, registro)),
+    },
+  );
+  await cadena;
+  if (errorGuardando) throw errorGuardando;
+
+  for (const l of r.leads) {
+    const id = ids.get(l.codigoCrm);
+    if (id) await repo.actualizarPrograma(ambiente, id, { estado: "OK", accion: l.accion, lead_id: l.leadId, lead_number: l.leadNumber, rdv_party_number: l.rdvPartyNumber, conversacion_infobip_id: l.conversationId });
+  }
+
+  if (r.ok) {
+    await repo.registrarEventoPrograma(ambiente, s.id, null, { paso: "FINALIZAR", resultado: "OK", duracion_ms: 0, detalle: { motivo: r.motivo } });
+    await repo.actualizarSolicitud(ambiente, s.id, { estado: "OK", paso_actual: "FINALIZAR", error_paso: null, error_tipo: null, error_motivo: null, error_detalle: null, procesado_at: new Date().toISOString() });
+    return;
+  }
+
+  const actual = programa as { id: number; codigo: string } | null;
+  if (actual && !r.leads.some((l) => l.codigoCrm === actual.codigo)) await repo.actualizarPrograma(ambiente, actual.id, { estado: "ERROR", error_paso: r.pasoFinal, error_motivo: r.motivo });
+  const tipo = r.eventos.findLast((e) => e.resultado === "ERROR")?.detalle.error_tipo;
+  await repo.actualizarSolicitud(ambiente, s.id, {
+    estado: r.leads.length || yaListos.length ? "PARCIAL" : "ERROR",
+    paso_actual: r.pasoFinal,
+    error_paso: r.pasoFinal,
+    error_tipo: TIPOS_ERROR.includes(tipo as TipoError) ? (tipo as TipoError) : "TEMPORAL",
+    error_motivo: r.motivo,
+  });
+}
+
+async function procesarUna(ambiente: AmbienteReal, tomada: Solicitud): Promise<void> {
+  let s = tomada;
+  try {
+    const bloqueo = candado(s);
+    if (bloqueo) {
+      await repo.actualizarSolicitud(ambiente, s.id, { estado: "ERROR", paso_actual: "VALIDAR", error_paso: "VALIDAR", error_tipo: "PERMANENTE", error_motivo: bloqueo });
+      return;
+    }
+    if (!s.payload._identidad) {
+      if (!(await etapaIdentidad(ambiente, s))) return;
+      // Pasó: quedó PENDIENTE con su identidad. Se retoma aquí mismo, sin esperar otro disparo.
+      const retomada = await repo.tomarSolicitud(ambiente, s.id, "EXISTE_LEAD");
+      if (!retomada) return;
+      s = retomada;
+    }
+    await etapaLeads(ambiente, s);
+  } catch (e) {
+    await repo.actualizarSolicitud(ambiente, s.id, { estado: "ERROR", error_paso: s.paso_actual ?? "VALIDAR", error_tipo: "TEMPORAL", error_motivo: mensaje(e) }).catch((e2) => console.error(`[eloqua-oracle/${ambiente}] #${s.id}:`, mensaje(e2)));
+  }
+}
+
+/**
+ * Lanza otra ejecución en una función nueva (con su propio tiempo): la ruta responde enseguida y procesa
+ * después, así que solo se espera esa respuesta.
+ */
+async function relanzar(ambiente: AmbienteReal, origen: string): Promise<void> {
+  try {
+    const r = await fetch(`${origen}/api/eloqua-oracle/${ambiente}/procesar`, { method: "POST", headers: { Authorization: `Bearer ${tokenRelanzar()}` }, cache: "no-store", signal: AbortSignal.timeout(15_000) });
+    if (!r.ok) console.error(`[eloqua-oracle/${ambiente}] El relanzamiento respondió ${r.status}`);
+  } catch (e) {
+    console.error(`[eloqua-oracle/${ambiente}] No se pudo relanzar la cola:`, mensaje(e));
+  }
+}
+
+/**
+ * Atiende la cola hasta vaciarla o quedarse sin tiempo. Si se queda sin tiempo con pendientes (por ejemplo,
+ * una del mismo DNI que esperó a la anterior), se relanza en otra ejecución: nada queda esperando un disparo.
+ * `origen` = la URL base de esta app.
+ */
+export async function procesarPendientes(ambiente: AmbienteReal, origen: string): Promise<void> {
+  const t0 = Date.now();
+  try {
+    if (await repo.colaPausada(ambiente)) return;
+    await repo.liberarHuerfanas(ambiente, MINUTOS_HUERFANA);
+    while (!EN_VERCEL || Date.now() - t0 < TOPE_PARA_TOMAR_MS) {
+      const s = await repo.reclamarSolicitud(ambiente);
+      // null: vacía, o lo que queda es de un DNI que otra ejecución está procesando (esa la tomará).
+      if (!s) return;
+      await procesarUna(ambiente, s);
+    }
+    if (await repo.hayPendientes(ambiente)) await relanzar(ambiente, origen);
+  } catch (e) {
+    console.error(`[eloqua-oracle/${ambiente}] No se pudo procesar la cola:`, mensaje(e));
+  } finally {
+    await avisosEnviados();
+  }
+}

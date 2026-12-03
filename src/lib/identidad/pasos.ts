@@ -6,25 +6,39 @@
  *              └ no → BUSCAR_DNI_POR_NOMBRE → CONFIRMAR_DNI_ORACLE ┤ sí (sigue con ese DNI)
  *                                                └ no → NOTIFICAR_DNI → EN ESPERA
  *   TIENE_RUC ── no ───────────────────────────────────────────────┐
- *     └ sí → VALIDAR_RUC ── sí ────────────────────────────────────┤
- *              └ no → BUSCAR_RUC_POR_NOMBRE → CONFIRMAR_RUC_ORACLE ┤ sí
- *                                                └ no → NOTIFICAR_RUC → EN ESPERA
+ *     └ sí → VALIDAR_RUC ── existe (o no empieza con 20) ──────────┤
+ *              └ no existe → NOTIFICAR_RUC → EN ESPERA
  *
  * Cada paso devuelve un evento con el mismo formato que escribe el worker en `evento` (y que
  * dibuja el lienzo): las decisiones son resultado OK con la respuesta en `detalle`; ERROR es solo un
  * fallo técnico (Storage, Oracle o la fuente externa no respondieron) y se puede reintentar.
  *
  * Fuentes: padrón de SUNAT en Storage (`padron.ts`), respaldo externo para DNIs sin RUC
- * (`externa.ts`) y Oracle CRM (solo lectura) para "¿extranjero?" y "¿ya está en Oracle?".
+ * (`externa.ts`) y Oracle CRM (solo lectura) para "¿ya está en Oracle?". "¿Extranjero?" se decide
+ * por la cantidad de dígitos del documento, sin consultar nada.
  * NOTIFICAR_* todavía no envía nada (correo + WhatsApp con id de seguimiento es del worker): queda
  * OMITIDO con el motivo y la solicitud pasa a EN ESPERA.
  */
-import { variantesDni, type PasoId, type ResultadoEvento } from "@/lib/eloqua-oracle";
-import { contactosPorDocumento, contactosPorRuc, type ContactoOracle } from "@/lib/oracle-crm";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { campoPayload, normalizarDni, variantesDni, type PasoId, type ResultadoEvento } from "@/lib/eloqua-oracle";
+import { contactosPorDocumento, programasPorCodigo, type ContactoOracle } from "@/lib/oracle-crm";
 import { probarCorreo, probarTelefono } from "./contacto";
 import { buscarDniExterno } from "./externa";
-import { buscarDni, buscarEmpresasPorNombre, buscarPersonasPorNombre, buscarRuc, type Candidato } from "./padron";
-import { UMBRAL_IDENTIDAD, dividirNombre, dniValido, rucValido, similitud, similitudEmpresa, type NombrePartido } from "./texto";
+import { buscarDni, buscarPersonasPorNombre, buscarRuc, type Candidato } from "./padron";
+import {
+  LARGO_PALABRA_EXIGIDA,
+  UMBRAL_IDENTIDAD,
+  UMBRAL_PALABRA,
+  compararNombre,
+  dividirNombre,
+  dniValido,
+  nombreParaGuardar,
+  pasaNombre,
+  reglaNombre,
+  rucValido,
+  veredictoNombre,
+  type NombrePartido,
+} from "./texto";
 
 export interface LeadIdentidad {
   /** Documento tal como vino (DNI, carné de extranjería, pasaporte…). */
@@ -53,19 +67,40 @@ export type SalidaDni =
       partido: NombrePartido;
       coincidencia: number;
       fuente: string;
+      /** Umbral con el que se aceptó la coincidencia por nombre (solo CORREGIDO). */
+      umbral?: number;
     }
-  | { estado: "EXTRANJERO"; documento: string; tipoDocumento: string; partyNumber: string }
+  | { estado: "EXTRANJERO"; documento: string; digitos: number }
   | { estado: "NO_PASA"; motivo: string }
   | { estado: "ERROR"; paso: PasoId; motivo: string };
 
 export type SalidaRuc =
   | { estado: "SIN_RUC" }
-  | { estado: "VALIDADO" | "CORREGIDO"; ruc: string; razonSocial: string; coincidencia: number | null; estadoSunat: string | null }
+  | { estado: "VALIDADO"; ruc: string; razonSocial: string; estadoSunat: string | null }
+  /** No empieza con 20: el flujo sigue, pero el RUC no se validó (no se usa para la cuenta). */
+  | { estado: "OMITIDO"; ruc: string }
   | { estado: "NO_PASA"; motivo: string }
   | { estado: "ERROR"; paso: PasoId; motivo: string };
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 const mensaje = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** Quien quiera ver los pasos mientras corren (emulación del lienzo): cuándo empieza y termina cada uno. */
+export interface ObservadorPasos {
+  inicio: (paso: PasoId) => void;
+  fin: (evento: EventoPaso) => void;
+}
+const observador = new AsyncLocalStorage<ObservadorPasos>();
+
+/** Corre `fn` avisando cada paso al observador. Sin observador, los pasos corren igual. */
+export function conObservador<T>(obs: ObservadorPasos, fn: () => Promise<T>): Promise<T> {
+  return observador.run(obs, fn);
+}
+
+function anotar(eventos: EventoPaso[], evento: EventoPaso) {
+  eventos.push(evento);
+  observador.getStore()?.fin(evento);
+}
 
 /** Corre un paso midiendo su duración. Si lanza, el evento queda en ERROR con el motivo. */
 async function correr<T>(
@@ -74,32 +109,139 @@ async function correr<T>(
   fn: () => Promise<{ detalle: Record<string, unknown>; resultado?: ResultadoEvento; valor: T }>,
 ): Promise<{ ok: true; valor: T } | { ok: false; motivo: string }> {
   const t0 = Date.now();
+  observador.getStore()?.inicio(paso);
   try {
     const r = await fn();
-    eventos.push({ paso, resultado: r.resultado ?? "OK", duracion_ms: Date.now() - t0, detalle: r.detalle });
+    anotar(eventos, { paso, resultado: r.resultado ?? "OK", duracion_ms: Date.now() - t0, detalle: r.detalle });
     return { ok: true, valor: r.valor };
   } catch (e) {
-    eventos.push({ paso, resultado: "ERROR", duracion_ms: Date.now() - t0, detalle: { error: mensaje(e) } });
+    anotar(eventos, { paso, resultado: "ERROR", duracion_ms: Date.now() - t0, detalle: { error: mensaje(e) } });
     return { ok: false, motivo: mensaje(e) };
   }
 }
 
-const tablaCandidatos = (cs: Candidato[]) => cs.map((c) => ({ documento: c.documento, nombre: c.nombre, coincidencia: pct(c.similitud) }));
+/** Candidatos de persona con las dos reglas a la vista: total, peor palabra y si pasa. */
+const tablaPersonas = (cs: Candidato[], umbral: number) =>
+  cs.map((c) => ({
+    documento: c.documento,
+    nombre: c.nombre,
+    coincidencia: pct(c.similitud),
+    peor_palabra: pct(c.peorPalabra ?? 1),
+    pasa: veredictoNombre({ puntaje: c.similitud, peorPalabra: c.peorPalabra ?? 1 }, umbral),
+  }));
 
 const NOTIFICACION_PENDIENTE =
-  "La notificación al cliente (correo + WhatsApp con id de seguimiento) la hará el worker; desde la plataforma no se envía nada. La solicitud queda EN ESPERA.";
+  "Desde la cola se envía al cliente un correo con el enlace de corrección; en una prueba no se envía nada. La solicitud queda EN ESPERA.";
+
+/* ── Entrada ─────────────────────────────────────────────────────────────── */
+
+export type ProgramaInactivo = { codigo: string; nombre: string | null; estado: string | null; motivo: string };
+
+/**
+ * ok = sigue con `programas` (solo los activos); si `inactivos` no está vacío, el worker clona la
+ * solicitud con esos códigos y el clon queda CODIGO_INACTIVO.
+ * FALTAN = sin DNI o sin programa (ERROR de validación) · INACTIVO = ningún código activo (la
+ * solicitud queda CODIGO_INACTIVO) · ERROR = el catálogo de Oracle no respondió (se reintenta).
+ */
+export type SalidaEntrada =
+  | { ok: true; dni: string; programas: string[]; inactivos: ProgramaInactivo[] }
+  | { ok: false; tipo: "FALTAN"; motivo: string; faltan: string[] }
+  | { ok: false; tipo: "INACTIVO"; motivo: string; dni: string; inactivos: ProgramaInactivo[] }
+  | { ok: false; tipo: "ERROR"; motivo: string };
+
+/** Único CTREstado_c del catálogo que deja pasar un código CRM. */
+export const ESTADO_PROGRAMA_ACTIVO = "Activo";
+
+/**
+ * VALIDAR: el payload de Eloqua trae `dni` y `CTRSalesPrograma_c`. Normaliza el DNI (sin espacios,
+ * puntos ni guiones; un numérico de menos de 8 dígitos se completa con ceros: 3040421 → 03040421),
+ * separa los programas por "::" (sin vacíos ni repetidos) y consulta cada código en el catálogo de
+ * Oracle: solo pasa con CTREstado_c = Activo. Si faltan datos queda en ERROR de tipo VALIDACION:
+ * reintentar no sirve, hace falta que Eloqua lo vuelva a mandar completo.
+ */
+export async function validarEntrada(payload: Record<string, unknown>): Promise<{ eventos: EventoPaso[]; salida: SalidaEntrada }> {
+  const t0 = Date.now();
+  const crudo = campoPayload(payload, "dni");
+  const dni = crudo ? normalizarDni(crudo).toUpperCase() : "";
+  const programas = [...new Set(campoPayload(payload, "CTRSalesPrograma_c").split("::").map((p) => p.trim()).filter(Boolean))];
+  const faltan = [...(dni ? [] : ["dni"]), ...(programas.length ? [] : ["CTRSalesPrograma_c"])];
+  const base: Record<string, unknown> = { dni_recibido: crudo || null, dni_normalizado: dni || null, programas, n_programas: programas.length };
+  if (faltan.length) {
+    const motivo = `Falta ${faltan.map((f) => (f === "dni" ? "el DNI (dni)" : "el programa (CTRSalesPrograma_c)")).join(" y ")}`;
+    return {
+      eventos: [{ paso: "VALIDAR", resultado: "ERROR", duracion_ms: Date.now() - t0, detalle: { ...base, faltan, motivo, error_tipo: "VALIDACION" } }],
+      salida: { ok: false, tipo: "FALTAN", motivo, faltan },
+    };
+  }
+
+  let catalogo: Awaited<ReturnType<typeof programasPorCodigo>>;
+  try {
+    catalogo = await programasPorCodigo(programas);
+  } catch (e) {
+    const motivo = `No se pudo consultar el catálogo de programas en Oracle: ${mensaje(e)}`;
+    return {
+      eventos: [{ paso: "VALIDAR", resultado: "ERROR", duracion_ms: Date.now() - t0, detalle: { ...base, error: motivo, error_tipo: "TEMPORAL" } }],
+      salida: { ok: false, tipo: "ERROR", motivo },
+    };
+  }
+  const activos: { codigo: string; nombre: string }[] = [];
+  const inactivos: ProgramaInactivo[] = [];
+  for (const codigo of programas) {
+    const p = catalogo.get(codigo) ?? null;
+    if (p?.estado === ESTADO_PROGRAMA_ACTIVO) activos.push({ codigo, nombre: p.nombre });
+    else
+      inactivos.push({
+        codigo,
+        nombre: p?.nombre || null,
+        estado: p?.estado ?? null,
+        motivo: !p ? "No existe en el catálogo de Oracle" : p.estado ? `Programa ${p.estado}` : "El programa no tiene estado",
+      });
+  }
+  const duracion = Date.now() - t0;
+  const detalle = { ...base, programas_activos: activos, programas_inactivos: inactivos };
+
+  if (!activos.length) {
+    const motivo = `Código CRM inactivo: ${inactivos.map((x) => `${x.codigo} (${x.motivo})`).join(", ")}`;
+    return {
+      eventos: [
+        { paso: "VALIDAR", resultado: "OK", duracion_ms: duracion, detalle: { ...detalle, codigo_activo: false } },
+        { paso: "CODIGO_CRM_INACTIVO", resultado: "OK", duracion_ms: 0, detalle: { inactivos, motivo } },
+      ],
+      salida: { ok: false, tipo: "INACTIVO", motivo, dni, inactivos },
+    };
+  }
+  return {
+    eventos: [
+      {
+        paso: "VALIDAR",
+        resultado: "OK",
+        duracion_ms: duracion,
+        detalle: {
+          ...detalle,
+          codigo_activo: true,
+          ...(inactivos.length ? { se_clona: "Los códigos inactivos pasan a una solicitud clon que queda en Código CRM inactivo; esta sigue solo con los activos" } : {}),
+        },
+      },
+    ],
+    salida: { ok: true, dni, programas: activos.map((a) => a.codigo), inactivos },
+  };
+}
 
 /* ── Rama DNI ────────────────────────────────────────────────────────────── */
 
-export async function validarDni(lead: LeadIdentidad): Promise<{ eventos: EventoPaso[]; salida: SalidaDni }> {
-  const eventos: EventoPaso[] = [];
-  const nombreLead = lead.nombre.replace(/\s+/g, " ").trim();
+/** Umbral de "¿Alguno ≥X% en Oracle?" (0–1): el configurado o, si no hay (null / vacío), el 80%. */
+export function umbralDni(configurado?: number | null): { valor: number; porDefecto: boolean } {
+  return configurado != null && configurado > 0 && configurado <= 1
+    ? { valor: configurado, porDefecto: false }
+    : { valor: UMBRAL_IDENTIDAD, porDefecto: true };
+}
 
-  // 1. VALIDAR_DNI: padrón de SUNAT y, si no está, la fuente externa.
-  const v = await correr(eventos, "VALIDAR_DNI", async () => {
-    const dni = dniValido(lead.dni);
+/** VALIDAR_DNI: padrón de SUNAT y, si no está, la fuente externa; el nombre tiene que coincidir ≥80%. */
+export function pasoValidarDni(eventos: EventoPaso[], documento: string, nombreLead: string) {
+  return correr(eventos, "VALIDAR_DNI", async () => {
+    const dni = dniValido(documento);
     if (!dni) {
-      return { detalle: { documento: lead.dni, valido: false, motivo: "No es un DNI peruano (8 dígitos)" }, valor: null };
+      return { detalle: { documento, valido: false, motivo: "No es un DNI peruano (8 dígitos)" }, valor: null };
     }
     let oficial: { nombre: string; partido: NombrePartido; fuente: string; estado_sunat?: string | null } | null = null;
     const ficha = await buscarDni(dni);
@@ -128,17 +270,23 @@ export async function validarDni(lead: LeadIdentidad): Promise<{ eventos: Evento
         valor: null,
       };
     }
-    const s = similitud(nombreLead, oficial.nombre);
-    const valido = s >= UMBRAL_IDENTIDAD;
+    const c = compararNombre(nombreLead, oficial.nombre);
+    const s = c.puntaje;
+    const valido = pasaNombre(c);
+    const motivo =
+      s < UMBRAL_IDENTIDAD
+        ? `El nombre no coincide con el DNI (${pct(s)} < ${pct(UMBRAL_IDENTIDAD)})`
+        : `Una palabra de ${LARGO_PALABRA_EXIGIDA}+ letras no coincide con el DNI (${pct(c.peorPalabra)} < ${pct(UMBRAL_PALABRA)})`;
     return {
       detalle: {
         dni,
         valido,
         dni_existe: true,
         coincidencia_nombre: pct(s),
+        peor_palabra: pct(c.peorPalabra),
         nombre_registrado: nombreLead,
         nombre_oficial: oficial.nombre,
-        ...(valido ? { limpieza: oficial.partido } : { motivo: `El nombre no coincide con el DNI (${pct(s)} < ${pct(UMBRAL_IDENTIDAD)})` }),
+        ...(valido ? { limpieza: oficial.partido } : { motivo }),
         fuente: oficial.fuente,
         estado_sunat: oficial.estado_sunat ?? undefined,
         consulta_externa: externa,
@@ -146,49 +294,66 @@ export async function validarDni(lead: LeadIdentidad): Promise<{ eventos: Evento
       valor: valido ? { dni, ...oficial, coincidencia: s } : null,
     };
   });
-  if (!v.ok) return { eventos, salida: { estado: "ERROR", paso: "VALIDAR_DNI", motivo: v.motivo } };
-  if (v.valor) {
-    const o = v.valor;
-    return { eventos, salida: { estado: "VALIDADO", dni: o.dni, nombreOficial: o.nombre, partido: o.partido, coincidencia: o.coincidencia, fuente: o.fuente } };
-  }
+}
 
-  // 2. DNI_EXTRANJERO_ORACLE: el mismo documento en Oracle con un tipo que no es DNI → se salta la regla.
-  const documento = lead.dni.trim().toUpperCase();
-  const ext = await correr(eventos, "DNI_EXTRANJERO_ORACLE", async () => {
-    const variantes = /^\d+$/.test(documento) ? variantesDni(documento) : [documento];
-    const contactos = await contactosPorDocumento(variantes);
-    const extranjero = contactos.find((c) => c.tipoDocumento && c.tipoDocumento.toUpperCase() !== "DNI");
+/** DNI_EXTRANJERO_ORACLE: solo un DNI peruano (por cantidad de dígitos) sigue a la búsqueda por nombre. */
+export function pasoDocumentoExtranjero(eventos: EventoPaso[], crudo: string) {
+  const documento = crudo.trim().toUpperCase();
+  const digitos = documento.replace(/\D/g, "").length;
+  const peruano = !!dniValido(documento);
+  anotar(eventos, {
+    paso: "DNI_EXTRANJERO_ORACLE",
+    resultado: "OK",
+    duracion_ms: 0,
+    detalle: {
+      documento,
+      digitos,
+      dni_peruano: peruano,
+      extranjero: !peruano,
+      ...(peruano ? {} : { motivo: "No es un DNI peruano (8 dígitos)", se_salta_la_regla: true }),
+    },
+  });
+  return { documento, digitos, peruano };
+}
+
+/** BUSCAR_DNI_POR_NOMBRE: las 10 mejores del padrón. */
+export function pasoBuscarDni(eventos: EventoPaso[], nombreLead: string) {
+  return correr(eventos, "BUSCAR_DNI_POR_NOMBRE", async () => {
+    const cands = await buscarPersonasPorNombre(nombreLead, 10);
+    // El veredicto se muestra con el 80% por defecto; el umbral configurado se aplica en ¿Alguno ≥X% en Oracle?.
+    const pasan = cands.filter((c) => pasaNombre({ puntaje: c.similitud, peorPalabra: c.peorPalabra ?? 1 })).length;
     return {
       detalle: {
-        busqueda_exacta: variantes,
-        mismo_documento_en_oracle: contactos.length > 0,
-        ...(contactos.length ? { contactos: contactos.map((c) => ({ party_number: c.partyNumber, tipo_documento: c.tipoDocumento, nombre: c.nombre })) } : {}),
-        extranjero: !!extranjero,
-        ...(extranjero ? { tipo_documento: extranjero.tipoDocumento, party_number: extranjero.partyNumber, se_salta_la_regla: true } : {}),
+        busqueda: nombreLead,
+        regla: reglaNombre(UMBRAL_IDENTIDAD),
+        coincidencias: cands.length,
+        pasan_la_regla: pasan,
+        mejor: cands[0] ? pct(cands[0].similitud) : null,
+        top: tablaPersonas(cands, UMBRAL_IDENTIDAD),
       },
-      valor: extranjero ?? null,
-    };
-  });
-  if (!ext.ok) return { eventos, salida: { estado: "ERROR", paso: "DNI_EXTRANJERO_ORACLE", motivo: ext.motivo } };
-  if (ext.valor) {
-    return { eventos, salida: { estado: "EXTRANJERO", documento, tipoDocumento: ext.valor.tipoDocumento, partyNumber: ext.valor.partyNumber } };
-  }
-
-  // 3. BUSCAR_DNI_POR_NOMBRE: las 10 mejores del padrón.
-  const b = await correr(eventos, "BUSCAR_DNI_POR_NOMBRE", async () => {
-    const cands = await buscarPersonasPorNombre(nombreLead, 10);
-    return {
-      detalle: { busqueda: nombreLead, coincidencias: cands.length, mejor: cands[0] ? pct(cands[0].similitud) : null, top: tablaCandidatos(cands) },
       valor: cands,
     };
   });
-  if (!b.ok) return { eventos, salida: { estado: "ERROR", paso: "BUSCAR_DNI_POR_NOMBRE", motivo: b.motivo } };
+}
 
-  // 4. CONFIRMAR_DNI_ORACLE: la mejor ≥75% cuyo DNI ya esté en Oracle (sin "no contactar").
-  const c = await correr(eventos, "CONFIRMAR_DNI_ORACLE", async () => {
-    const aptos = b.valor.filter((x) => x.similitud >= UMBRAL_IDENTIDAD);
+/**
+ * CONFIRMAR_DNI_ORACLE: la mejor ≥ umbral (80% por defecto) cuyo DNI ya esté en Oracle (sin
+ * "no contactar"). El umbral usado queda en el evento.
+ */
+export function pasoConfirmarDni(eventos: EventoPaso[], candidatos: Candidato[], umbral?: number | null) {
+  const u = umbralDni(umbral);
+  const conUmbral = { umbral_aceptacion: pct(u.valor), umbral_por_defecto: u.porDefecto, regla: reglaNombre(u.valor) };
+  return correr(eventos, "CONFIRMAR_DNI_ORACLE", async () => {
+    const aptos = candidatos.filter((x) => pasaNombre({ puntaje: x.similitud, peorPalabra: x.peorPalabra ?? 1 }, u.valor));
+    // Cada candidato con su veredicto; los que pasan, además, con lo que se encontró en Oracle (en orden).
+    const revision = tablaPersonas(candidatos, u.valor).map((f) => ({ ...f, oracle: f.pasa === "sí" ? "no revisado: ya se eligió uno mejor" : "—" }));
+    const marcar = (dni: string, oracle: string) => {
+      const f = revision.find((r) => r.documento === dni);
+      if (f) f.oracle = oracle;
+    };
+    const base = { ...conUmbral, pasan_la_regla: aptos.length, de: candidatos.length };
     if (!aptos.length) {
-      return { detalle: { ninguna_mayor_a: pct(UMBRAL_IDENTIDAD), mejor: b.valor[0] ? tablaCandidatos([b.valor[0]])[0] : null }, valor: null };
+      return { detalle: { ...base, ninguna_pasa: true, candidatos: revision }, valor: null };
     }
     const enOracle = await Promise.all(aptos.map((x) => contactosPorDocumento(variantesDni(x.documento))));
     const descartados: Record<string, unknown>[] = [];
@@ -198,124 +363,140 @@ export async function validarDni(lead: LeadIdentidad): Promise<{ eventos: Evento
       const x = aptos[i];
       if (!cs.length) {
         sinOracle.push(x.documento);
+        marcar(x.documento, "no está en Oracle");
         continue;
       }
       const contactable = cs.find((k) => !k.noContactar);
       if (!contactable) {
         descartados.push({ dni: x.documento, coincidencia: pct(x.similitud), motivo: "DoNotContactFlag = Y" });
+        marcar(x.documento, "descartado: no desea ser contactado");
         continue;
       }
+      marcar(x.documento, `ELEGIDO · contacto ${contactable.partyNumber}`);
       return {
         detalle: {
+          ...base,
           evaluados: aptos.length,
           descartados_no_contactar: descartados,
           no_estan_en_oracle: sinOracle,
-          mejor: { dni: x.documento, coincidencia: pct(x.similitud), en_oracle: true, party_number: contactable.partyNumber },
+          mejor: { dni: x.documento, coincidencia: pct(x.similitud), peor_palabra: pct(x.peorPalabra ?? 1), en_oracle: true, party_number: contactable.partyNumber },
           nombre_oficial: x.nombre,
+          candidatos: revision,
         },
         valor: { cand: x, contacto: contactable },
       };
     }
     return {
-      detalle: { evaluados: aptos.length, ninguno_en_oracle: true, descartados_no_contactar: descartados, no_estan_en_oracle: sinOracle },
+      detalle: { ...base, evaluados: aptos.length, ninguno_en_oracle: true, descartados_no_contactar: descartados, no_estan_en_oracle: sinOracle, candidatos: revision },
       valor: null as { cand: Candidato; contacto: ContactoOracle } | null,
     };
   });
+}
+
+/** Lo que se escribe en el contacto: todo el nombre en `nombres` y los apellidos vacíos. */
+const partidoParaGuardar = (oficial: string, escrito: string): NombrePartido => ({ nombres: nombreParaGuardar(oficial, escrito), apellidoPaterno: "", apellidoMaterno: "" });
+
+/** `umbral` = el configurado para CONFIRMAR_DNI_ORACLE (null = 80%). */
+export async function validarDni(lead: LeadIdentidad, umbral?: number | null): Promise<{ eventos: EventoPaso[]; salida: SalidaDni }> {
+  const eventos: EventoPaso[] = [];
+  const nombreLead = lead.nombre.replace(/\s+/g, " ").trim();
+
+  const v = await pasoValidarDni(eventos, lead.dni, nombreLead);
+  if (!v.ok) return { eventos, salida: { estado: "ERROR", paso: "VALIDAR_DNI", motivo: v.motivo } };
+  if (v.valor) {
+    const o = v.valor;
+    return { eventos, salida: { estado: "VALIDADO", dni: o.dni, nombreOficial: o.nombre, partido: partidoParaGuardar(o.nombre, nombreLead), coincidencia: o.coincidencia, fuente: o.fuente } };
+  }
+
+  const ext = pasoDocumentoExtranjero(eventos, lead.dni);
+  if (!ext.peruano) return { eventos, salida: { estado: "EXTRANJERO", documento: ext.documento, digitos: ext.digitos } };
+
+  const b = await pasoBuscarDni(eventos, nombreLead);
+  if (!b.ok) return { eventos, salida: { estado: "ERROR", paso: "BUSCAR_DNI_POR_NOMBRE", motivo: b.motivo } };
+
+  const c = await pasoConfirmarDni(eventos, b.valor, umbral);
   if (!c.ok) return { eventos, salida: { estado: "ERROR", paso: "CONFIRMAR_DNI_ORACLE", motivo: c.motivo } };
   if (c.valor) {
     const x = c.valor.cand;
     return {
       eventos,
-      salida: { estado: "CORREGIDO", dni: x.documento, nombreOficial: x.nombre, partido: dividirNombre(x.nombre), coincidencia: x.similitud, fuente: "Padrón SUNAT (búsqueda por nombre)" },
+      salida: {
+        estado: "CORREGIDO",
+        dni: x.documento,
+        nombreOficial: x.nombre,
+        partido: partidoParaGuardar(x.nombre, nombreLead),
+        coincidencia: x.similitud,
+        fuente: "Padrón SUNAT (búsqueda por nombre)",
+        umbral: umbralDni(umbral).valor,
+      },
     };
   }
 
-  // 5. NOTIFICAR_DNI: lo envía el worker.
+  // NOTIFICAR_DNI: lo envía el worker.
   const motivo = String((eventos[0].detalle.motivo as string | undefined) ?? "El DNI no pasó la validación");
-  eventos.push({ paso: "NOTIFICAR_DNI", resultado: "OMITIDO", duracion_ms: 0, detalle: { motivo: NOTIFICACION_PENDIENTE } });
+  anotar(eventos, { paso: "NOTIFICAR_DNI", resultado: "OMITIDO", duracion_ms: 0, detalle: { motivo: NOTIFICACION_PENDIENTE } });
   return { eventos, salida: { estado: "NO_PASA", motivo } };
 }
 
 /* ── Rama RUC ────────────────────────────────────────────────────────────── */
 
-export async function validarRuc(lead: LeadIdentidad): Promise<{ eventos: EventoPaso[]; salida: SalidaRuc }> {
-  const eventos: EventoPaso[] = [];
-  const crudo = lead.ruc.trim();
-  const empresa = lead.empresa.replace(/\s+/g, " ").trim();
+/** TIENE_RUC: si el lead no trae RUC se salta la rama. */
+export function pasoTieneRuc(eventos: EventoPaso[], crudo: string): boolean {
+  anotar(eventos, { paso: "TIENE_RUC", resultado: "OK", duracion_ms: 0, detalle: { tiene_ruc: !!crudo, ...(crudo ? { ruc: crudo } : {}) } });
+  return !!crudo;
+}
 
-  eventos.push({ paso: "TIENE_RUC", resultado: "OK", duracion_ms: 0, detalle: { tiene_ruc: !!crudo, ...(crudo ? { ruc: crudo } : {}) } });
-  if (!crudo) return { eventos, salida: { estado: "SIN_RUC" } };
+/** Solo los RUC que empiezan con 20 (empresas peruanas) se validan; cualquier otro sigue sin tocarse. */
+export const PREFIJO_RUC_VALIDADO = "20";
 
-  // 1. VALIDAR_RUC: dígito verificador + padrón + razón social ≥75%.
-  const v = await correr(eventos, "VALIDAR_RUC", async () => {
-    const ruc = rucValido(crudo);
-    if (!ruc) {
-      return { detalle: { ruc: crudo, valido: false, motivo: "RUC con formato o dígito verificador inválido" }, valor: null };
+/**
+ * VALIDAR_RUC: solo si el RUC existe. Empieza con 20 → tiene que ser un RUC válido (dígito verificador) y estar en el
+ * padrón de SUNAT; no se compara el nombre de la empresa. Cualquier otro (10, extranjero…) sigue igual, sin validar.
+ */
+export type ValorRuc = { tipo: "OMITIDO"; ruc: string } | { tipo: "VALIDADO"; ruc: string; razonSocial: string; estadoSunat: string | null };
+
+export function pasoValidarRuc(eventos: EventoPaso[], crudo: string) {
+  return correr<ValorRuc | null>(eventos, "VALIDAR_RUC", async () => {
+    const digitos = crudo.replace(/\D/g, "");
+    if (!digitos.startsWith(PREFIJO_RUC_VALIDADO)) {
+      return {
+        detalle: { ruc: crudo, valido: true, validado: false, motivo: `No empieza con ${PREFIJO_RUC_VALIDADO} (no es una empresa peruana): sigue sin validar` },
+        valor: { tipo: "OMITIDO" as const, ruc: crudo },
+      };
     }
+    const ruc = rucValido(digitos);
+    if (!ruc) return { detalle: { ruc: crudo, valido: false, ruc_existe: false, motivo: "RUC con formato o dígito verificador inválido" }, valor: null };
     const ficha = await buscarRuc(ruc);
     if (!ficha) return { detalle: { ruc, valido: false, ruc_existe: false, motivo: `El RUC ${ruc} no está en el padrón de SUNAT` }, valor: null };
-    // RUC 10 = persona: si el lead no trae razón social se compara con su nombre.
-    const comparar = empresa || (ficha.tipo === "PERSONA" ? lead.nombre.trim() : "");
-    const s = comparar ? (ficha.tipo === "PERSONA" ? similitud(comparar, ficha.razonSocial) : similitudEmpresa(comparar, ficha.razonSocial)) : null;
-    const valido = s == null || s >= UMBRAL_IDENTIDAD;
     return {
       detalle: {
         ruc,
-        valido,
+        valido: true,
+        validado: true,
         ruc_existe: true,
-        tipo: ficha.tipo === "PERSONA" ? "Persona natural (RUC 10)" : "Empresa",
         razon_social: ficha.razonSocial,
-        razon_social_registrada: comparar || null,
-        coincidencia: s == null ? null : pct(s),
         estado_sunat: ficha.estado,
         condicion_sunat: ficha.condicion,
-        ...(s == null ? { nota: "El lead no trae razón social: se toma la de SUNAT" } : {}),
-        ...(!valido ? { motivo: `La razón social no coincide con el RUC (${pct(s!)} < ${pct(UMBRAL_IDENTIDAD)})` } : {}),
       },
-      valor: valido ? { ruc, razonSocial: ficha.razonSocial, coincidencia: s, estadoSunat: ficha.estado } : null,
+      valor: { tipo: "VALIDADO" as const, ruc, razonSocial: ficha.razonSocial, estadoSunat: ficha.estado },
     };
   });
+}
+
+export async function validarRuc(lead: LeadIdentidad): Promise<{ eventos: EventoPaso[]; salida: SalidaRuc }> {
+  const eventos: EventoPaso[] = [];
+  const crudo = lead.ruc.trim();
+
+  if (!pasoTieneRuc(eventos, crudo)) return { eventos, salida: { estado: "SIN_RUC" } };
+
+  const v = await pasoValidarRuc(eventos, crudo);
   if (!v.ok) return { eventos, salida: { estado: "ERROR", paso: "VALIDAR_RUC", motivo: v.motivo } };
-  if (v.valor) return { eventos, salida: { estado: "VALIDADO", ...v.valor } };
+  if (v.valor?.tipo === "VALIDADO") return { eventos, salida: { estado: "VALIDADO", ruc: v.valor.ruc, razonSocial: v.valor.razonSocial, estadoSunat: v.valor.estadoSunat } };
+  if (v.valor) return { eventos, salida: { estado: "OMITIDO", ruc: v.valor.ruc } };
 
-  // 2. BUSCAR_RUC_POR_NOMBRE.
-  if (!empresa) {
-    eventos.push({ paso: "BUSCAR_RUC_POR_NOMBRE", resultado: "OMITIDO", duracion_ms: 0, detalle: { motivo: "El lead no trae razón social para buscar" } });
-    eventos.push({ paso: "CONFIRMAR_RUC_ORACLE", resultado: "OMITIDO", duracion_ms: 0, detalle: { motivo: "Sin candidatos" } });
-  } else {
-    const b = await correr(eventos, "BUSCAR_RUC_POR_NOMBRE", async () => {
-      const cands = await buscarEmpresasPorNombre(empresa, 10);
-      return {
-        detalle: { busqueda: empresa, coincidencias: cands.length, mejor: cands[0] ? pct(cands[0].similitud) : null, top: tablaCandidatos(cands) },
-        valor: cands,
-      };
-    });
-    if (!b.ok) return { eventos, salida: { estado: "ERROR", paso: "BUSCAR_RUC_POR_NOMBRE", motivo: b.motivo } };
-
-    // 3. CONFIRMAR_RUC_ORACLE: la mejor ≥75% que ya esté en Oracle (algún contacto con ese RUC).
-    const c = await correr(eventos, "CONFIRMAR_RUC_ORACLE", async () => {
-      const aptos = b.valor.filter((x) => x.similitud >= UMBRAL_IDENTIDAD);
-      if (!aptos.length) {
-        return { detalle: { ninguna_mayor_a: pct(UMBRAL_IDENTIDAD), mejor: b.valor[0] ? tablaCandidatos([b.valor[0]])[0] : null }, valor: null };
-      }
-      const enOracle = await Promise.all(aptos.map((x) => contactosPorRuc(x.documento)));
-      const i = enOracle.findIndex((cs) => cs.length > 0);
-      if (i < 0) return { detalle: { evaluados: aptos.length, ninguno_en_oracle: true, candidatos: tablaCandidatos(aptos) }, valor: null };
-      const x = aptos[i];
-      return {
-        detalle: { evaluados: aptos.length, mejor: { ruc: x.documento, razon_social: x.nombre, coincidencia: pct(x.similitud), en_oracle: true, contactos_con_ese_ruc: enOracle[i].length } },
-        valor: x,
-      };
-    });
-    if (!c.ok) return { eventos, salida: { estado: "ERROR", paso: "CONFIRMAR_RUC_ORACLE", motivo: c.motivo } };
-    if (c.valor) {
-      return { eventos, salida: { estado: "CORREGIDO", ruc: c.valor.documento, razonSocial: c.valor.nombre, coincidencia: c.valor.similitud, estadoSunat: null } };
-    }
-  }
-
-  // 4. NOTIFICAR_RUC: lo envía el worker.
-  const motivo = String((eventos[1]?.detalle.motivo as string | undefined) ?? "El RUC no pasó la validación");
-  eventos.push({ paso: "NOTIFICAR_RUC", resultado: "OMITIDO", duracion_ms: 0, detalle: { motivo: NOTIFICACION_PENDIENTE } });
+  // NOTIFICAR_RUC: lo envía el worker.
+  const motivo = String((eventos[1]?.detalle.motivo as string | undefined) ?? "El RUC no existe");
+  anotar(eventos, { paso: "NOTIFICAR_RUC", resultado: "OMITIDO", duracion_ms: 0, detalle: { motivo: NOTIFICACION_PENDIENTE } });
   return { eventos, salida: { estado: "NO_PASA", motivo } };
 }
 
@@ -343,45 +524,116 @@ export async function validarTelefono(lead: LeadIdentidad, telefonoPrueba?: stri
   return { evento: { paso: "VALIDAR_TELEFONO", resultado: "OK", duracion_ms: Date.now() - t0, detalle: r.detalle }, valido: r.valido, messageId: r.messageId };
 }
 
-/**
- * VALIDAR_CORREO → VALIDAR_TELEFONO → CONTACTO_VALIDO (→ SIN_CONTACTO_VALIDO si ninguno sirve).
- * `correoPrevio` (un booleano) salta la prueba de correo y usa ese resultado: es lo que pasa al
- * mover una solicitud a Validar teléfono.
- */
-export async function validarContacto(
-  lead: LeadIdentidad,
-  opciones: { telefonoPrueba?: string; correoPrevio?: boolean } = {},
-): Promise<{ eventos: EventoPaso[]; salida: SalidaContacto }> {
-  const eventos: EventoPaso[] = [];
-  // En paralelo: cada uno espera hasta 25 s (rebote del correo / entrega del WhatsApp).
-  const [c, t] = await Promise.all([
-    opciones.correoPrevio !== undefined ? null : validarCorreo(lead),
-    validarTelefono(lead, opciones.telefonoPrueba),
-  ]);
-  if (c) eventos.push(c.evento);
-  const correoValido = c ? c.valido : opciones.correoPrevio!;
-  eventos.push(t.evento);
-  const alguno = correoValido || t.valido;
-  eventos.push({
+/** CONTACTO_VALIDO (→ SIN_CONTACTO_VALIDO si ninguno sirve): decide con las dos marcas, sin enviar nada. */
+export function pasoDecisionContacto(eventos: EventoPaso[], correoValido: boolean, telefonoValido: boolean, extra: Record<string, unknown> = {}) {
+  const alguno = correoValido || telefonoValido;
+  anotar(eventos, {
     paso: "CONTACTO_VALIDO",
     resultado: "OK",
     duracion_ms: 0,
-    detalle: {
-      correo_valido: correoValido,
-      ...(opciones.correoPrevio !== undefined ? { correo: "resultado anterior de la solicitud" } : {}),
-      telefono_valido: t.valido,
-      alguno_valido: alguno,
-    },
+    detalle: { correo_valido: correoValido, ...extra, telefono_valido: telefonoValido, alguno_valido: alguno },
   });
   if (!alguno) {
-    eventos.push({
+    anotar(eventos, {
       paso: "SIN_CONTACTO_VALIDO",
       resultado: "OK",
       duracion_ms: 0,
       detalle: { motivo: "Ni el correo ni el teléfono son válidos: sale de la cola y no se crea nada en Oracle" },
     });
   }
-  return { eventos, salida: { correoValido, telefonoValido: t.valido, telefonoPruebaId: t.messageId } };
+}
+
+/**
+ * VALIDAR_TELEFONO → VALIDAR_CORREO → CONTACTO_VALIDO (→ SIN_CONTACTO_VALIDO si ninguno sirve).
+ * Las dos pruebas corren a la par. El WhatsApp suele confirmar antes (~17 s) que el correo (espera del rebote, ~45 s):
+ * al observador se le avisa primero el teléfono y, cuando termina, el correo. Así la ficha del lienzo espera en
+ * Validar teléfono lo que tarda el WhatsApp y el resto en Validar correo, en vez de quedarse todo el tiempo en uno.
+ * `telefonoPrevio` / `correoPrevio` (un booleano) salta esa prueba y usa ese resultado: es lo que pasa al mover una
+ * solicitud a Validar correo (se reutiliza el teléfono).
+ */
+export async function validarContacto(
+  lead: LeadIdentidad,
+  opciones: { telefonoPrueba?: string; correoPrevio?: boolean; telefonoPrevio?: boolean } = {},
+): Promise<{ eventos: EventoPaso[]; salida: SalidaContacto }> {
+  const eventos: EventoPaso[] = [];
+  const obs = observador.getStore();
+  const probarTelefono = opciones.telefonoPrevio === undefined;
+  const probarCorreoAhora = opciones.correoPrevio === undefined;
+  obs?.inicio(probarTelefono ? "VALIDAR_TELEFONO" : "VALIDAR_CORREO");
+  const [t, c] = await Promise.all([
+    probarTelefono
+      ? validarTelefono(lead, opciones.telefonoPrueba).then((r) => {
+          obs?.fin(r.evento);
+          if (probarCorreoAhora) obs?.inicio("VALIDAR_CORREO");
+          return r;
+        })
+      : null,
+    probarCorreoAhora ? validarCorreo(lead) : null,
+  ]);
+  // El correo se avisa al final aunque haya terminado antes que el teléfono.
+  if (c) obs?.fin(c.evento);
+  if (t) eventos.push(t.evento);
+  if (c) eventos.push(c.evento);
+  const telefonoValido = t ? t.valido : opciones.telefonoPrevio!;
+  const correoValido = c ? c.valido : opciones.correoPrevio!;
+  const previo = { ...(c ? {} : { correo: "resultado anterior de la solicitud" }), ...(t ? {} : { telefono: "resultado anterior de la solicitud" }) };
+  pasoDecisionContacto(eventos, correoValido, telefonoValido, previo);
+  return { eventos, salida: { correoValido, telefonoValido, telefonoPruebaId: t ? t.messageId : null } };
+}
+
+/* ── Contacto en Oracle ──────────────────────────────────────────────────── */
+
+/**
+ * NO_EXISTE = nadie en Oracle tiene ese DNI → CREAR_CONTACTO · EXISTE = uno → ACTUALIZAR_CONTACTO ·
+ * DUPLICADOS = dos o más (p. ej. "3040421" y "03040421") → UNIFICAR_CONTACTOS · ERROR = Oracle no
+ * respondió (se reintenta: sin respuesta no se puede asegurar que no exista y crear duplicaría).
+ */
+export type SalidaBuscarContacto =
+  | { estado: "NO_EXISTE"; siguiente: "CREAR_CONTACTO" }
+  | { estado: "EXISTE"; siguiente: "ACTUALIZAR_CONTACTO"; contacto: ContactoOracle }
+  | { estado: "DUPLICADOS"; siguiente: "UNIFICAR_CONTACTOS"; contactos: ContactoOracle[] }
+  | { estado: "ERROR"; motivo: string };
+
+/**
+ * BUSCAR_CONTACTO: verifica que no exista nadie en Oracle (Contact, PersonDEO_CTRNrodedocumento_c)
+ * con ese DNI. Igualdad exacta contra el DNI con y sin ceros a la izquierda (3040421 y 03040421),
+ * nunca "contiene". `dni` = el que dejó la identidad (el corregido, si se corrigió).
+ */
+export async function buscarContacto(dni: string): Promise<{ evento: EventoPaso; salida: SalidaBuscarContacto }> {
+  const t0 = Date.now();
+  const documento = normalizarDni(dni).toUpperCase();
+  const variantes = /^\d+$/.test(documento) ? variantesDni(documento) : [documento];
+  let contactos: ContactoOracle[];
+  try {
+    if (!documento) throw new Error("Falta el DNI");
+    contactos = await contactosPorDocumento(variantes);
+  } catch (e) {
+    const motivo = `No se pudo buscar el contacto en Oracle: ${mensaje(e)}`;
+    return { evento: { paso: "BUSCAR_CONTACTO", resultado: "ERROR", duracion_ms: Date.now() - t0, detalle: { dni: documento, busqueda_exacta: variantes, error: motivo } }, salida: { estado: "ERROR", motivo } };
+  }
+  const salida: Exclude<SalidaBuscarContacto, { estado: "ERROR" }> = !contactos.length
+    ? { estado: "NO_EXISTE", siguiente: "CREAR_CONTACTO" }
+    : contactos.length === 1
+      ? { estado: "EXISTE", siguiente: "ACTUALIZAR_CONTACTO", contacto: contactos[0] }
+      : { estado: "DUPLICADOS", siguiente: "UNIFICAR_CONTACTOS", contactos };
+  return {
+    evento: {
+      paso: "BUSCAR_CONTACTO",
+      resultado: "OK",
+      duracion_ms: Date.now() - t0,
+      detalle: {
+        dni: documento,
+        busqueda_exacta: variantes,
+        encontrados: contactos.length,
+        existe: contactos.length > 0,
+        siguiente: salida.siguiente,
+        ...(contactos.length
+          ? { contactos: contactos.map((c) => ({ party_id: c.partyId, party_number: c.partyNumber, nombre: c.nombre, documento: c.documento, tipo_documento: c.tipoDocumento })) }
+          : {}),
+      },
+    },
+    salida,
+  };
 }
 
 /* ── Las ramas juntas ────────────────────────────────────────────────────── */
@@ -411,7 +663,7 @@ export interface ResultadoIdentidad {
 export async function ejecutarIdentidad(
   lead: LeadIdentidad,
   que: QuePrueba,
-  opciones: { telefonoPrueba?: string; correoPrevio?: boolean } = {},
+  opciones: { telefonoPrueba?: string; correoPrevio?: boolean; telefonoPrevio?: boolean; umbralDni?: number | null } = {},
 ): Promise<ResultadoIdentidad> {
   if (que === "CORREO") {
     const c = await validarCorreo(lead);
@@ -436,7 +688,7 @@ export async function ejecutarIdentidad(
   }
   let dni: SalidaDni | null = null;
   if (que !== "RUC") {
-    const r = await validarDni(lead);
+    const r = await validarDni(lead, opciones.umbralDni);
     eventos.push(...r.eventos);
     dni = r.salida;
     if (dni.estado === "ERROR") return { eventos, contacto, dni, ruc: null, final: "ERROR", pasoFinal: dni.paso, motivo: dni.motivo };

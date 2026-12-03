@@ -1,21 +1,18 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { checkApiKey } from "@/lib/api-auth";
+import { campoPayload, normalizarDni } from "@/lib/eloqua-oracle";
+import { procesarPendientes } from "@/app/(platform)/modulos/microservicios/eloqua-oracle/_lib/procesador";
+import { encolar } from "@/app/(platform)/modulos/microservicios/eloqua-oracle/_lib/repo";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
 /**
- * POST /api/eloqua-oracle/{prod|test}/solicitudes
+ * POST /api/eloqua-oracle/{prod|test}/solicitudes   Authorization: Bearer <ELOQUA_ORACLE_API_KEY>
  *
- * Puente HTTPS entre Eloqua y el servicio eloqua-oracle del EC2 (que no tiene dominio).
- * No procesa ni guarda nada: valida el Bearer de Eloqua (ELOQUA_ORACLE_API_KEY), reenvía
- * el body tal cual al EC2 del ambiente y devuelve su respuesta (202 + ids encolados).
- *
- * Env:
- *  - ELOQUA_ORACLE_API_KEY          → token que usa Eloqua
- *  - EC2_ELOQUA_ORACLE_URL_PROD/TEST → base del API en el EC2 (http://ip:puerto)
- *  - EC2_ELOQUA_ORACLE_TOKEN_PROD/TEST → token interno que valida el EC2
+ * Recibe de Eloqua un registro (objeto) o varios (array): los guarda en la cola, responde 202 con sus ids
+ * y sigue procesándolos después de responder. Eloqua no espera el proceso.
  */
-
-const TIMEOUT_MS = 15_000;
-
 export async function POST(req: NextRequest, { params }: { params: Promise<{ ambiente: string }> }) {
   const { ambiente } = await params;
   if (ambiente !== "prod" && ambiente !== "test") {
@@ -25,37 +22,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ amb
   const auth = checkApiKey(req, "ELOQUA_ORACLE_API_KEY");
   if (!auth.ok) return NextResponse.json({ error: auth.error }, { status: auth.status });
 
-  const sufijo = ambiente.toUpperCase();
-  const base = process.env[`EC2_ELOQUA_ORACLE_URL_${sufijo}`]?.trim();
-  const token = process.env[`EC2_ELOQUA_ORACLE_TOKEN_${sufijo}`]?.trim();
-  if (!base || !token) {
-    console.error(`[eloqua-oracle/${ambiente}] Falta EC2_ELOQUA_ORACLE_URL_${sufijo} o EC2_ELOQUA_ORACLE_TOKEN_${sufijo}`);
-    return NextResponse.json({ error: `Servicio ${ambiente} no configurado.` }, { status: 503 });
+  const body = (await req.json().catch(() => null)) as unknown;
+  const lista = Array.isArray(body) ? body : [body];
+  if (!lista.length || lista.some((r) => !r || typeof r !== "object" || Array.isArray(r))) {
+    return NextResponse.json({ error: "Body JSON inválido: se espera un objeto o un array de objetos." }, { status: 400 });
   }
-
-  const body = await req.text();
-  try {
-    JSON.parse(body);
-  } catch {
-    return NextResponse.json({ error: "Body JSON inválido." }, { status: 400 });
-  }
+  const registros = (lista as Record<string, unknown>[]).map((payload) => ({ payload, dni: normalizarDni(campoPayload(payload, "dni")) }));
 
   try {
-    const res = await fetch(`${base.replace(/\/+$/, "")}/v1/solicitudes`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-      cache: "no-store",
-    });
-    const texto = await res.text();
-    return new NextResponse(texto, {
-      status: res.status,
-      headers: { "Content-Type": res.headers.get("content-type") ?? "application/json" },
-    });
+    const ids = await encolar(ambiente, "eloqua", registros);
+    const origen = new URL(req.url).origin;
+    after(() => procesarPendientes(ambiente, origen));
+    return NextResponse.json({ encolados: ids.length, ids }, { status: 202 });
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    console.error(`[eloqua-oracle/${ambiente}] EC2 no responde:`, message);
-    return NextResponse.json({ error: "El servicio de procesamiento no responde. Reintentar." }, { status: 502 });
+    console.error(`[eloqua-oracle/${ambiente}] No se pudo encolar:`, message);
+    return NextResponse.json({ error: "No se pudo guardar la solicitud. Reintentar." }, { status: 502 });
   }
 }

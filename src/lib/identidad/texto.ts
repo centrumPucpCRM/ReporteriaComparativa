@@ -123,8 +123,6 @@ export function parecido(a: string, b: string): number {
 
 /** Cuánto baja el puntaje por cada palabra que sobra en el nombre registrado (el del lead). */
 const PENALIDAD: Record<number, number> = { 0: 0.0, 1: 0.04, 2: 0.15 };
-/** Con al menos estas palabras en el lead, que la fuente oficial tenga de más no penaliza (nombre abreviado). */
-const PALABRAS_MINIMAS = 2;
 
 const redondear = (n: number) => Math.round(n * 10000) / 10000;
 
@@ -132,42 +130,118 @@ const redondear = (n: number) => Math.round(n * 10000) / 10000;
  * Parecido de 0 a 1 entre lo que registró el lead y el nombre oficial. Ignora el orden de las
  * palabras. NO es simétrica: el primer argumento es el del lead, el segundo el oficial.
  */
-function evaluar(ta: string[], tb: string[]): { puntaje: number; peorPalabra: number } {
+/** Parecido que se le da a una palabra con dos letras vecinas intercambiadas (DAIZ por DIAZ). */
+export const PARECIDO_INTERCAMBIO = 0.9;
+
+/**
+ * ¿`a` es `b` con dos letras vecinas intercambiadas? No cuenta si el cambio toca la última letra: ahí
+ * va el género y serían otra persona (ELIAS/ELISA, MARIO/MAROI). Solo palabras de 4+ letras.
+ */
+function intercambiadas(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length < 4 || a === b) return false;
+  for (let i = 0; i + 1 < a.length - 1; i++) {
+    if (a[i] !== b[i] && a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2) && a.slice(0, i) === b.slice(0, i)) return true;
+  }
+  return false;
+}
+
+/** ¿Una termina en A y la otra en O? Es otro nombre (MARIA/MARIO, ALEJANDRINA/ALEJANDRO). */
+const otroGenero = (a: string, b: string) => a.length >= 3 && b.length >= 3 && ((a.endsWith("A") && b.endsWith("O")) || (a.endsWith("O") && b.endsWith("A")));
+/** Parecido máximo entre dos palabras de distinto género: nunca pasan como la misma. */
+const PARECIDO_OTRO_GENERO = 0.5;
+
+/** Qué tolerancias usa la comparación. Las variantes existen para medirlas; el flujo usa REGLAS_NOMBRE. */
+export interface OpcionesNombre {
+  sonido: boolean;
+  yeismo: boolean;
+  intercambio: boolean;
+  genero: boolean;
+}
+export const REGLAS_NOMBRE: OpcionesNombre = { sonido: true, yeismo: true, intercambio: true, genero: true };
+
+/** `parecido` con las tolerancias elegidas. */
+function parecidoTolerante(a: string, b: string, o: OpcionesNombre): number {
+  let p = parecido(a, b);
+  if (o.intercambio && intercambiadas(a, b)) p = Math.max(p, PARECIDO_INTERCAMBIO);
+  if (o.genero && otroGenero(a, b)) p = Math.min(p, PARECIDO_OTRO_GENERO);
+  return p;
+}
+
+/** Palabras escritas de este largo o más (4 letras) tienen que parecerse cada una al menos UMBRAL_PALABRA. */
+export const LARGO_PALABRA_EXIGIDA = 4;
+export const UMBRAL_PALABRA = 0.8;
+
+/** `peorPalabra` = la palabra escrita de 4+ letras que menos se parece a la suya (1 si no hay). */
+function evaluar(ta: string[], tb: string[], o: OpcionesNombre): { puntaje: number; peorPalabra: number } {
   if (!ta.length || !tb.length) return { puntaje: 0, peorPalabra: 0 };
-  const [corto, largo] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
+  const leadEsCorto = ta.length <= tb.length;
+  const [corto, largo] = leadEsCorto ? [ta, tb] : [tb, ta];
   const disponibles = [...largo];
   const puntajes: number[] = [];
+  let peorPalabra = 1;
   for (const palabra of corto) {
     if (!disponibles.length) break;
     let mejorI = 0,
       mejor = -1;
     for (let i = 0; i < disponibles.length; i++) {
-      const p = parecido(palabra, disponibles[i]);
+      const p = parecidoTolerante(palabra, disponibles[i], o);
       if (p > mejor) {
         mejor = p;
         mejorI = i;
       }
     }
+    const escrita = leadEsCorto ? palabra : disponibles[mejorI];
+    if (escrita.length >= LARGO_PALABRA_EXIGIDA) peorPalabra = Math.min(peorPalabra, mejor);
     disponibles.splice(mejorI, 1);
     puntajes.push(mejor);
   }
   const base = puntajes.reduce((a, b) => a + b, 0) / puntajes.length;
   const sobrantes = largo.length - corto.length;
+  // Lo que el oficial tenga de más no penaliza: importa que lo que escribió el lead esté registrado.
   const sobranEnOficial = tb.length > ta.length;
-  const penalidad =
-    sobranEnOficial && ta.length >= PALABRAS_MINIMAS ? 0 : (PENALIDAD[sobrantes] ?? 0.15 + 0.11 * (sobrantes - 2));
-  return { puntaje: redondear(Math.max(base - penalidad, 0)), peorPalabra: redondear(Math.min(...puntajes)) };
+  const penalidad = sobranEnOficial ? 0 : (PENALIDAD[sobrantes] ?? 0.15 + 0.11 * (sobrantes - 2));
+  return { puntaje: redondear(Math.max(base - penalidad, 0)), peorPalabra: redondear(peorPalabra) };
 }
 
-/** Parecido entre el nombre del lead y el oficial (persona), de 0 a 1. */
-export function similitud(nombreLead: string, nombreOficial: string): number {
-  const a = tokens(nombreLead);
-  const b = tokens(nombreOficial);
+/**
+ * Cómo suena una palabra ya normalizada (mayúsculas sin tildes): LL es Y (yeísmo), Z y C suave son S,
+ * V es B, Y es I, G suave es J.
+ */
+export function sonido(t: string, yeismo = true): string {
+  return (yeismo ? t.replace(/LL/g, "Y") : t).replace(/Z/g, "S").replace(/C(?=[EI])/g, "S").replace(/V/g, "B").replace(/Y/g, "I").replace(/G(?=[EI])/g, "J");
+}
+
+/** Parecido entre el nombre del lead y el oficial (persona): total de 0 a 1 y la peor palabra larga. */
+export function compararNombre(nombreLead: string, nombreOficial: string, o: OpcionesNombre = REGLAS_NOMBRE): { puntaje: number; peorPalabra: number } {
+  const a = o.sonido ? tokens(nombreLead).map((t) => sonido(t, o.yeismo)) : tokens(nombreLead);
+  const b = o.sonido ? tokens(nombreOficial).map((t) => sonido(t, o.yeismo)) : tokens(nombreOficial);
   // Mismas palabras aunque cambie el orden o se repita una: es la misma persona.
   const sa = new Set(a),
     sb = new Set(b);
-  if (sa.size && sa.size === sb.size && [...sa].every((t) => sb.has(t))) return 1;
-  return evaluar(a, b).puntaje;
+  if (sa.size && sa.size === sb.size && [...sa].every((t) => sb.has(t))) return { puntaje: 1, peorPalabra: 1 };
+  return evaluar(a, b, o);
+}
+
+export function similitud(nombreLead: string, nombreOficial: string): number {
+  return compararNombre(nombreLead, nombreOficial).puntaje;
+}
+
+/** Las dos reglas: el total ≥ `umbral` y cada palabra escrita de 4+ letras ≥ 80%, comparadas por cómo suenan. */
+export const pasaNombre = (c: { puntaje: number; peorPalabra: number }, umbral = UMBRAL_IDENTIDAD) => c.puntaje >= umbral && c.peorPalabra >= UMBRAL_PALABRA;
+
+const porciento = (x: number) => `${Math.round(x * 100)}%`;
+
+/** Las dos reglas en palabras, para los logs. */
+export const reglaNombre = (umbral = UMBRAL_IDENTIDAD) =>
+  `pasa si el total ≥ ${porciento(umbral)} y cada palabra escrita de ${LARGO_PALABRA_EXIGIDA}+ letras ≥ ${porciento(UMBRAL_PALABRA)} (comparadas por cómo suenan)`;
+
+/** "sí" o "no: …" con lo que falló de las dos reglas. */
+export function veredictoNombre(c: { puntaje: number; peorPalabra: number }, umbral = UMBRAL_IDENTIDAD): string {
+  const fallas = [
+    ...(c.puntaje < umbral ? [`total ${porciento(c.puntaje)} < ${porciento(umbral)}`] : []),
+    ...(c.peorPalabra < UMBRAL_PALABRA ? [`una palabra ${porciento(c.peorPalabra)} < ${porciento(UMBRAL_PALABRA)}`] : []),
+  ];
+  return fallas.length ? `no: ${fallas.join(" y ")}` : "sí";
 }
 
 /**
@@ -196,7 +270,7 @@ const FACTOR_FALTANTE_EMPRESA = 0.8;
  *
  * NO usa la fórmula de personas: ahí una palabra de más del lead casi no penaliza, y "Hochschild
  * Mining Peru" contra "PERU MINING E.I.R.L." daba 96%. Acá manda cuánto de lo que escribió el lead
- * está en la razón social (85%), pesando cada palabra por su largo — las distintivas suelen ser las
+ * está en la razón social (80%), pesando cada palabra por su largo — las distintivas suelen ser las
  * largas (HOCHSCHILD) y las que se repiten en miles de empresas, cortas (PERU) —, más un poco de
  * cuánto de la oficial aparece en lo del lead (15%) para desempatar a favor del nombre más completo.
  * Cada palabra del lead que no aparece en la oficial castiga fuerte ("Universidad de Lima" contra
@@ -215,8 +289,8 @@ export function similitudEmpresa(empresaLead: string, empresaOficial: string): n
   return redondear(base * FACTOR_FALTANTE_EMPRESA ** delLead.faltantes);
 }
 
-/** Umbral del flujo Eloqua → Oracle: el nombre (o razón social) tiene que coincidir al menos 75%. */
-export const UMBRAL_IDENTIDAD = 0.75;
+/** Umbral del flujo Eloqua → Oracle: el nombre (o razón social) tiene que coincidir al menos 80%. */
+export const UMBRAL_IDENTIDAD = 0.8;
 
 /* ── Partir un nombre oficial en apellidos y nombres ─────────────────────── */
 
@@ -226,6 +300,82 @@ export interface NombrePartido {
   apellidoPaterno: string;
   apellidoMaterno: string;
   nombres: string;
+}
+
+const EN_MINUSCULA = new Set(["de", "del", "la", "las", "los", "y", "vda", "da", "di"]);
+const sinMarcas = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+/** Toma de lo escrito solo las tildes de las vocales: la Ñ y las letras son las del documento. */
+function conTildes(oficial: string, escrita: string | undefined): string {
+  if (!escrita || escrita.length !== oficial.length) return oficial;
+  return [...oficial].map((o, i) => (o === sinMarcas(o) && /[áéíóú]/.test(escrita[i]) && sinMarcas(escrita[i]) === o ? escrita[i] : o)).join("");
+}
+
+/** Cómo suena, letra por letra: Z y C suave son S, V es B, G suave es J. Mantiene el largo. */
+/** Como `sonido`, pero sin cambiar el largo: así cada letra sigue en su lugar para copiar la tilde. */
+const comoSuena = (s: string) =>
+  sinMarcas(s)
+    .replace(/z/g, "s")
+    .replace(/c(?=[ei])/g, "s")
+    .replace(/v/g, "b")
+    .replace(/y/g, "i")
+    .replace(/g(?=[ei])/g, "j");
+
+/** Variantes de lo escrito alineadas con `oficial`: el yeísmo (LL ↔ Y) y dos letras vecinas intercambiadas. */
+function alineadas(e: string, oficial: string): string[] {
+  const out: string[] = [e];
+  const o = sinMarcas(oficial);
+  // LL ↔ Y: se reemplaza en lo escrito donde el documento tiene la otra forma.
+  for (let k = 0; k < o.length; k++) {
+    if (k >= e.length) break;
+    if (o.startsWith("ll", k) && sinMarcas(e[k]) === "y") out.push(e.slice(0, k) + "ll" + e.slice(k + 1));
+    if (o[k] === "y" && sinMarcas(e.slice(k, k + 2)) === "ll") out.push(e.slice(0, k) + "y" + e.slice(k + 2));
+  }
+  // Dos letras vecinas intercambiadas, también la última: la identidad ya se validó y la tilde va a la
+  // misma vocal del documento (al validar, en cambio, la última no se perdona: ELIAS/ELISA).
+  for (let k = 0; k + 1 < e.length; k++) out.push(e.slice(0, k) + e[k + 1] + e[k] + e.slice(k + 2));
+  return out;
+}
+
+/**
+ * La palabra escrita que corresponde a `oficial`, ajustada a su largo: suena igual, o con una letra de más
+ * o de menos ("jozés" por "jose"). Otra letra no cuenta: "maría" y "mario" son otro nombre.
+ */
+function palabraEscrita(oficial: string, escritas: string[]): string | undefined {
+  const base = comoSuena(oficial);
+  const igual = escritas.find((e) => comoSuena(e) === base);
+  if (igual) return igual;
+  // Las mismas tolerancias que al validar: yeísmo y letras intercambiadas.
+  for (const e of escritas) {
+    const v = alineadas(e, oficial).find((x) => x.length === oficial.length && comoSuena(x) === base);
+    if (v) return v;
+  }
+  for (const e of escritas) {
+    if (e.length === oficial.length + 1) {
+      for (let k = 0; k < e.length; k++) if (comoSuena(e.slice(0, k) + e.slice(k + 1)) === base) return e.slice(0, k) + e.slice(k + 1);
+    } else if (e.length === oficial.length - 1) {
+      for (let k = 0; k < oficial.length; k++) if (comoSuena(oficial.slice(0, k) + oficial.slice(k + 1)) === comoSuena(e)) return e.slice(0, k) + oficial[k] + e.slice(k);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Nombre oficial completo, tal como se guarda: Mayúscula Inicial, en el orden del documento y sin separar
+ * apellidos (el padrón los trae juntos y separarlos no es confiable). El padrón casi no trae tildes:
+ * si la persona escribió esa palabra con tilde, se conserva la suya.
+ */
+export function nombreParaGuardar(oficial: string, escrito: string): string {
+  const escritas = String(escrito ?? "").toLocaleLowerCase("es").split(/\s+/).filter(Boolean);
+  return String(oficial ?? "")
+    .toLocaleLowerCase("es")
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((p, i) => {
+      if (i > 0 && EN_MINUSCULA.has(p)) return p;
+      return conTildes(p, palabraEscrita(p, escritas)).replace(/(^|[-'])(\p{L})/gu, (_, a: string, b: string) => a + b.toLocaleUpperCase("es"));
+    })
+    .join(" ");
 }
 
 /**

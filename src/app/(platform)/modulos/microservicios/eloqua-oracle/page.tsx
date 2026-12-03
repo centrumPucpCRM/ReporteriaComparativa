@@ -1,24 +1,33 @@
 import Link from "next/link";
-import { ESTADO_ESTILO, type Cola, type EstadoSolicitud, type Resumen } from "@/lib/eloqua-oracle";
-import { leerAmbiente, obtenerCola, obtenerResumen } from "./_lib/repo";
-import { reanudar } from "./actions";
+import { ESTADO_ESTILO, type Cola, type EstadoSolicitud, type Resumen, type TiemposReales } from "@/lib/eloqua-oracle";
+import { leerAmbiente, leerUmbralDni, obtenerCola, obtenerResumen, obtenerTiemposReales } from "./_lib/repo";
+import { reanudar, sincronizarExcelsReglaVentas } from "./actions";
 import { BotonAccion } from "./_components/controles";
 import CanvasCola from "./_components/CanvasCola";
+import RefrescoCola from "./_components/RefrescoCola";
 import { AvisoError, BASE, Encabezado, TablaSolicitudes, Tarjeta } from "./_components/ui";
 
 export const dynamic = "force-dynamic";
-// Las acciones de prueba esperan la entrega del WhatsApp (hasta 25 s) más los pasos de identidad.
-export const maxDuration = 60;
+// Reintentar y lanzar pruebas procesan la cola al responder: cada solicitud tarda hasta unos 230 s.
+export const maxDuration = 300;
 
-const ORDEN: EstadoSolicitud[] = ["PENDIENTE", "EN_PROCESO", "OK", "PARCIAL", "ERROR", "EN_ESPERA", "SIN_CONTACTO", "DESCARTADO"];
+const ORDEN: EstadoSolicitud[] = ["PENDIENTE", "EN_PROCESO", "OK", "PARCIAL", "ERROR", "EN_ESPERA", "SIN_CONTACTO", "CODIGO_INACTIVO", "DESCARTADO"];
 
 export default async function ResumenPage() {
   const ambiente = await leerAmbiente();
   let resumen: Resumen | null = null;
   let cola: Cola | null = null;
+  let umbralDni: number | null = null;
+  let tiempos: TiemposReales = {};
   let error: string | null = null;
   try {
-    [resumen, cola] = await Promise.all([obtenerResumen(ambiente), obtenerCola(ambiente)]);
+    [resumen, cola, umbralDni, tiempos] = await Promise.all([
+      obtenerResumen(ambiente),
+      obtenerCola(ambiente),
+      leerUmbralDni(ambiente),
+      // Solo alimenta la emulación del lienzo: si falla, se emula sin mediciones.
+      obtenerTiemposReales(ambiente).catch(() => ({})),
+    ]);
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
@@ -34,6 +43,7 @@ export default async function ResumenPage() {
 
       {resumen && cola && (
         <>
+          <RefrescoCola ambiente={ambiente} activo={ambiente !== "demo" && (cola.pendientes > 0 || Object.values(cola.porPaso).some((p) => p.enCurso > 0))} />
           {resumen.control.pausado && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3">
               <div className="text-sm text-red-800">
@@ -62,11 +72,18 @@ export default async function ResumenPage() {
           </div>
 
           <div>
-            <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-bold text-gray-900">Lienzo de la integración</h3>
-              <span className="text-xs text-gray-500">Azul = en curso · Rojo = detenidas con error · Ámbar = esperan al cliente · Gris = salieron hoy · clic en un paso para reintentar</span>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-xs text-gray-500">Azul = en curso · Rojo = detenidas con error · Ámbar = esperan al cliente · Gris = salieron hoy · clic en un paso para reintentar</span>
+                <BotonAccion
+                  accion={sincronizarExcelsReglaVentas}
+                  label="Sincronizar Excels"
+                  confirmar="Trae a Supabase los datos actuales de los Excel de la regla de ventas. El esfuerzo queda igual al del Excel. ¿Continuar?"
+                />
+              </div>
             </div>
-            <CanvasCola cola={cola} />
+            <CanvasCola cola={cola} umbralDni={umbralDni} tiempos={tiempos} ambiente={ambiente} />
           </div>
 
           <div>

@@ -4,8 +4,9 @@ import { NextResponse, type NextRequest } from "next/server";
 export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const isAuthPage = pathname.startsWith("/login");
+  // /correccion/<código>: página pública del enlace que recibe el cliente por correo (Eloqua → Oracle).
   const isPublicAuthRoute =
-    pathname.startsWith("/auth/") || pathname.startsWith("/update-password");
+    pathname.startsWith("/auth/") || pathname.startsWith("/update-password") || pathname.startsWith("/correccion/");
 
   // Rutas de callback/actualización de contraseña: siempre permitir
   if (isPublicAuthRoute) {

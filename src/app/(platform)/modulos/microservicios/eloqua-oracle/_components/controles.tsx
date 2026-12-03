@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { AMBIENTES, type Ambiente } from "@/lib/eloqua-oracle";
-import { cambiarAmbiente } from "../actions";
+import { cambiarAmbiente, guardarUmbralDni } from "../actions";
 
 type Resultado = { ok: true; mensaje: string } | { ok: false; error: string };
 
@@ -99,5 +99,55 @@ export function BotonAccion({
       </button>
       {msg && <span className={`text-xs ${msg.ok ? "text-emerald-700" : "text-red-700"}`}>{msg.ok ? msg.mensaje : msg.error}</span>}
     </span>
+  );
+}
+
+/**
+ * Umbral de "¿Alguno ≥X% en Oracle?" (CONFIRMAR_DNI_ORACLE). Vacío o borrado = 80% por defecto.
+ * Cada evento guarda el umbral con el que se aceptó.
+ */
+export function UmbralDni({ actual }: { actual: number | null }) {
+  const router = useRouter();
+  const [pendiente, startTransition] = useTransition();
+  const [valor, setValor] = useState(actual == null ? "" : String(Math.round(actual * 1000) / 10));
+  const [msg, setMsg] = useState<Resultado | null>(null);
+  return (
+    <form
+      className="space-y-1.5 rounded-lg border border-violet-200 bg-violet-50 p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        startTransition(async () => {
+          const r = await guardarUmbralDni(valor);
+          setMsg(r);
+          if (r.ok) router.refresh();
+        });
+      }}
+    >
+      <label className="block text-xs font-semibold text-violet-900">Umbral de aceptación por nombre</label>
+      <div className="flex items-center gap-2">
+        <input
+          type="number"
+          min={1}
+          max={100}
+          step="any"
+          value={valor}
+          onChange={(e) => setValor(e.target.value)}
+          placeholder="75"
+          className="w-20 rounded-md border border-gray-300 bg-white px-2 py-1 text-sm"
+        />
+        <span className="text-sm text-gray-600">%</span>
+        <button
+          type="submit"
+          disabled={pendiente}
+          className="rounded-lg bg-violet-600 px-3 py-1 text-sm font-semibold text-white hover:bg-violet-700 disabled:opacity-60"
+        >
+          {pendiente ? "Guardando…" : "Guardar"}
+        </button>
+      </div>
+      <p className="text-[11px] text-gray-500">
+        {actual == null ? "Sin configurar: se usa 80%." : `Configurado: ${Math.round(actual * 1000) / 10}%.`} Vacío = 80%. Cada validación guarda el umbral con el que se aceptó.
+      </p>
+      {msg && <p className={`text-xs ${msg.ok ? "text-emerald-700" : "text-red-700"}`}>{msg.ok ? msg.mensaje : msg.error}</p>}
+    </form>
   );
 }

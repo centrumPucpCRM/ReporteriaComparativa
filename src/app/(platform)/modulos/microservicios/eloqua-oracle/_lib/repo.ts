@@ -9,9 +9,13 @@
 
 import { cookies } from "next/headers";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { avisar } from "./aviso";
 import {
   COOKIE_AMBIENTE,
+  PASOS_CONSTRUIDOS,
+  PASOS_INSTANTANEOS,
   SCHEMA_POR_AMBIENTE,
+  armarCola,
   type Ambiente,
   type Cola,
   type Control,
@@ -19,9 +23,11 @@ import {
   type DuplicadoDni,
   type EstadoSolicitud,
   type Evento,
+  type FilaCola,
   type Resumen,
   type Solicitud,
   type SolicitudPrograma,
+  type TiemposReales,
   variantesDni,
 } from "@/lib/eloqua-oracle";
 import { demoDetalles, demoDuplicados } from "./demo";
@@ -51,7 +57,7 @@ function db(ambiente: Exclude<Ambiente, "demo">) {
   return createAdminClient().schema(SCHEMA_POR_AMBIENTE[ambiente]) as any;
 }
 
-const ESTADOS: EstadoSolicitud[] = ["PENDIENTE", "EN_PROCESO", "OK", "PARCIAL", "ERROR", "EN_ESPERA", "SIN_CONTACTO", "DESCARTADO"];
+const ESTADOS: EstadoSolicitud[] = ["PENDIENTE", "EN_PROCESO", "OK", "PARCIAL", "ERROR", "EN_ESPERA", "SIN_CONTACTO", "CODIGO_INACTIVO", "DESCARTADO"];
 
 function inicioDelDiaLima(): string {
   const hoy = new Date().toLocaleDateString("sv-SE", { timeZone: "America/Lima" });
@@ -103,7 +109,6 @@ export async function obtenerResumen(ambiente: Ambiente): Promise<Resumen> {
   };
 }
 
-type FilaCola = Pick<Solicitud, "id" | "dni" | "estado" | "paso_actual" | "error_paso" | "error_motivo" | "recibido_at">;
 
 /** Cuántas solicitudes hay en curso o con error en cada paso (para el canvas del Resumen). */
 export async function obtenerCola(ambiente: Ambiente): Promise<Cola> {
@@ -116,7 +121,7 @@ export async function obtenerCola(ambiente: Ambiente): Promise<Cola> {
       db(ambiente)
         .from("solicitud")
         .select(columnas)
-        .in("estado", ["PENDIENTE", "EN_PROCESO", "ERROR", "PARCIAL", "EN_ESPERA"])
+        .in("estado", ["PENDIENTE", "EN_PROCESO", "ERROR", "PARCIAL", "EN_ESPERA", "CODIGO_INACTIVO"])
         .order("recibido_at", { ascending: false })
         .limit(5000),
       // Las que salieron de la cola son finales: solo las de hoy, para que no se acumulen.
@@ -132,32 +137,40 @@ export async function obtenerCola(ambiente: Ambiente): Promise<Cola> {
     filas = [...(vivas.data as FilaCola[]), ...(fuera.data as FilaCola[])];
   }
 
-  const porPaso: Cola["porPaso"] = {};
-  const de = (paso: string) => (porPaso[paso] ??= { enCurso: 0, errores: 0, enEspera: 0, fuera: 0, muestras: [] });
-  let pendientes = 0;
-  const enCola: Cola["enCola"] = [];
-  for (const f of [...filas].reverse()) {
-    if (f.estado === "PENDIENTE") {
-      pendientes++;
-      if (enCola.length < 10) enCola.push({ id: f.id, dni: f.dni, recibido_at: f.recibido_at });
-    }
-    else if (f.estado === "EN_PROCESO" && f.paso_actual) de(f.paso_actual).enCurso++;
-    else if (f.estado === "SIN_CONTACTO" && f.paso_actual) {
-      const p = de(f.paso_actual);
-      p.fuera++;
-      if (p.muestras.length < 10) p.muestras.push({ id: f.id, dni: f.dni, motivo: f.error_motivo, estado: f.estado });
-    } else if (f.estado === "EN_ESPERA" && f.paso_actual) {
-      // Notificada al cliente: espera su corrección en el paso que notificó.
-      const p = de(f.paso_actual);
-      p.enEspera++;
-      if (p.muestras.length < 10) p.muestras.push({ id: f.id, dni: f.dni, motivo: f.error_motivo, estado: f.estado });
-    } else if ((f.estado === "ERROR" || f.estado === "PARCIAL") && f.error_paso) {
-      const p = de(f.error_paso);
-      p.errores++;
-      if (p.muestras.length < 10) p.muestras.push({ id: f.id, dni: f.dni, motivo: f.error_motivo, estado: f.estado });
-    }
+  return armarCola(filas);
+}
+
+/**
+ * Tiempo de respuesta real de los pasos construidos: mediana de duracion_ms de sus últimos eventos.
+ * Correo y teléfono se separan por resultado de la prueba (un teléfono sin WhatsApp espera hasta 25 s).
+ * Demo no tiene eventos propios: lee los de Test. Si el schema no existe, devuelve vacío.
+ */
+export async function obtenerTiemposReales(ambiente: Ambiente): Promise<TiemposReales> {
+  const desde = ambiente === "demo" ? "test" : ambiente;
+  const pasos = PASOS_CONSTRUIDOS.filter((p) => !PASOS_INSTANTANEOS.includes(p));
+  const { data, error } = await db(desde)
+    .from("evento")
+    .select("paso, duracion_ms, valido:detalle->valido")
+    .in("paso", pasos)
+    .neq("resultado", "OMITIDO")
+    .order("id", { ascending: false })
+    .limit(3000);
+  if (error) return {};
+  const grupos = new Map<string, number[]>();
+  for (const e of data as { paso: string; duracion_ms: number | null; valido: boolean | null }[]) {
+    if (e.duracion_ms == null) continue;
+    const prueba = e.paso === "VALIDAR_CORREO" || e.paso === "VALIDAR_TELEFONO";
+    const llave = prueba && e.valido === false ? `${e.paso}:invalido` : e.paso;
+    const g = grupos.get(llave) ?? [];
+    if (g.length < 200) g.push(e.duracion_ms);
+    grupos.set(llave, g);
   }
-  return { pendientes, enCola, porPaso };
+  const out: TiemposReales = {};
+  for (const [llave, ms] of grupos) {
+    ms.sort((a, b) => a - b);
+    out[llave] = { ms: ms[Math.floor(ms.length / 2)], n: ms.length };
+  }
+  return out;
 }
 
 function agruparErrores(filas: Pick<Solicitud, "error_paso">[]): Resumen["erroresPorPaso"] {
@@ -275,7 +288,7 @@ export async function reintentar(ambiente: Ambiente, ids: number[]): Promise<num
     .from("solicitud")
     .update({ estado: "PENDIENTE", updated_at: new Date().toISOString() })
     .in("id", ids)
-    .in("estado", ["ERROR", "PARCIAL"])
+    .in("estado", ["ERROR", "PARCIAL", "CODIGO_INACTIVO"])
     .select("id");
   if (error) fallo(ambiente, error);
   return (data as unknown[]).length;
@@ -284,13 +297,13 @@ export async function reintentar(ambiente: Ambiente, ids: number[]): Promise<num
 /** Reintenta todas las solicitudes que se detuvieron en un paso (botón del canvas). */
 export async function reintentarPorPaso(ambiente: Ambiente, paso: string): Promise<number> {
   if (ambiente === "demo") {
-    return demoDetalles().filter((d) => ["ERROR", "PARCIAL"].includes(d.solicitud.estado) && d.solicitud.error_paso === paso).length;
+    return demoDetalles().filter((d) => ["ERROR", "PARCIAL", "CODIGO_INACTIVO"].includes(d.solicitud.estado) && d.solicitud.error_paso === paso).length;
   }
   const { data, error } = await db(ambiente)
     .from("solicitud")
     .update({ estado: "PENDIENTE", updated_at: new Date().toISOString() })
     .eq("error_paso", paso)
-    .in("estado", ["ERROR", "PARCIAL"])
+    .in("estado", ["ERROR", "PARCIAL", "CODIGO_INACTIVO"])
     .select("id");
   if (error) fallo(ambiente, error);
   return (data as unknown[]).length;
@@ -302,10 +315,38 @@ export async function descartar(ambiente: Ambiente, ids: number[]): Promise<numb
     .from("solicitud")
     .update({ estado: "DESCARTADO", updated_at: new Date().toISOString() })
     .in("id", ids)
-    .in("estado", ["ERROR", "PARCIAL", "PENDIENTE", "EN_ESPERA"])
+    .in("estado", ["ERROR", "PARCIAL", "PENDIENTE", "EN_ESPERA", "CODIGO_INACTIVO"])
     .select("id");
   if (error) fallo(ambiente, error);
   return (data as unknown[]).length;
+}
+
+/**
+ * Guarda lo que hizo Unificar duplicados. Un reintento de la misma solicitud reescribe su fila pendiente
+ * en vez de agregar otra. UNIFICADO no necesita revisión: queda como revisado por el servicio.
+ */
+export async function guardarDuplicado(
+  ambiente: Ambiente,
+  solicitudId: number,
+  dni: string,
+  r: Pick<DuplicadoDni, "candidatos" | "elegido_party_id" | "estado">,
+): Promise<void> {
+  if (ambiente === "demo") return;
+  const fila = {
+    dni,
+    solicitud_id: solicitudId,
+    candidatos: r.candidatos,
+    elegido_party_id: r.elegido_party_id,
+    estado: r.estado,
+    unificado_at: r.estado === "ERROR" ? null : new Date().toISOString(),
+    revisado: r.estado === "UNIFICADO",
+    revisado_por: r.estado === "UNIFICADO" ? "servicio (unificado completo)" : null,
+  };
+  const previa = await db(ambiente).from("duplicado_dni").select("id").eq("solicitud_id", solicitudId).eq("revisado", false).limit(1);
+  if (previa.error) fallo(ambiente, previa.error);
+  const id = (previa.data as { id: number }[])[0]?.id;
+  const { error } = id ? await db(ambiente).from("duplicado_dni").update(fila).eq("id", id) : await db(ambiente).from("duplicado_dni").insert(fila);
+  if (error) fallo(ambiente, error);
 }
 
 export async function marcarDuplicadoRevisado(ambiente: Ambiente, id: number, usuario: string): Promise<void> {
@@ -326,10 +367,38 @@ export async function reanudarCola(ambiente: Ambiente, usuario: string): Promise
   if (error) fallo(ambiente, error);
 }
 
+/**
+ * Umbral configurado de "¿Alguno ≥X% en Oracle?" (0–1). null = no hay: se usa el 80%. Sin la
+ * migración 005 (columna inexistente) también devuelve null para no romper el flujo.
+ */
+export async function leerUmbralDni(ambiente: Ambiente): Promise<number | null> {
+  if (ambiente === "demo") return null;
+  const { data, error } = await db(ambiente).from("control").select("umbral_dni").eq("id", 1).maybeSingle();
+  if (error) {
+    if (error.code === "42703") return null;
+    fallo(ambiente, error);
+  }
+  const v = (data as { umbral_dni: number | string | null } | null)?.umbral_dni;
+  return v == null ? null : Number(v);
+}
+
+/** Guarda el umbral (0–1) o lo borra (null = vuelve al 80%). */
+export async function guardarUmbralDni(ambiente: Ambiente, umbral: number | null, usuario: string): Promise<void> {
+  if (ambiente === "demo") return;
+  const { error } = await db(ambiente)
+    .from("control")
+    .update({ umbral_dni: umbral, umbral_dni_por: usuario, umbral_dni_at: new Date().toISOString() })
+    .eq("id", 1);
+  if (error) {
+    if (error.code === "42703") throw new Error("Falta correr la migración 005_umbral_dni.sql en Supabase");
+    fallo(ambiente, error);
+  }
+}
+
 // ─── Pasos de identidad ejecutados desde la plataforma ───────────────────────
 
 /** Estados desde los que se puede mover una solicitud a un paso: no la está procesando nadie y no terminó OK. */
-export const ESTADOS_MOVIBLES: EstadoSolicitud[] = ["PENDIENTE", "ERROR", "PARCIAL", "EN_ESPERA", "SIN_CONTACTO", "DESCARTADO"];
+export const ESTADOS_MOVIBLES: EstadoSolicitud[] = ["PENDIENTE", "ERROR", "PARCIAL", "EN_ESPERA", "SIN_CONTACTO", "CODIGO_INACTIVO", "DESCARTADO"];
 
 export type EventoNuevo = Pick<Evento, "paso" | "resultado" | "duracion_ms" | "detalle">;
 
@@ -351,23 +420,30 @@ export async function tomarSolicitud(ambiente: Exclude<Ambiente, "demo">, id: nu
     .eq("estado", s.estado)
     .select("*");
   if (e2) fallo(ambiente, e2);
-  return (data as Solicitud[])[0] ?? null;
+  const tomada = (data as Solicitud[])[0] ?? null;
+  // Sin paso: quien la tomó avisa los pasos a medida que los corre.
+  if (tomada) avisar(ambiente, { id, estado: "EN_PROCESO" });
+  return tomada;
 }
 
+/** Eventos ya corridos, guardados juntos: solo avisa que algo cambió (los pasos ya se avisaron en vivo). */
 export async function registrarEventos(ambiente: Exclude<Ambiente, "demo">, solicitudId: number, eventos: EventoNuevo[]): Promise<void> {
   if (!eventos.length) return;
   const { error } = await db(ambiente)
     .from("evento")
     .insert(eventos.map((e) => ({ ...e, solicitud_id: solicitudId, programa_id: null })));
   if (error) fallo(ambiente, error);
+  avisar(ambiente, { id: solicitudId });
 }
 
 export async function actualizarSolicitud(
   ambiente: Exclude<Ambiente, "demo">,
   id: number,
   cambios: Partial<
-    Pick<Solicitud, "estado" | "paso_actual" | "error_paso" | "error_tipo" | "error_motivo" | "error_detalle" | "payload" | "dni" | "correo_valido" | "telefono_valido"> & {
+    Pick<Solicitud, "estado" | "paso_actual" | "error_paso" | "error_tipo" | "error_motivo" | "error_detalle" | "payload" | "dni" | "correo_valido" | "telefono_valido" | "procesado_at"> & {
       telefono_prueba_id: string | null;
+      /** Código de la corrección abierta con el cliente (sql/002_seguimiento_cliente.sql). */
+      seguimiento: string | null;
     }
   >,
 ): Promise<void> {
@@ -379,10 +455,140 @@ export async function actualizarSolicitud(
   if (error && (error.code === "42703" || error.code === "23514")) {
     throw new Error(
       `Faltan migraciones en el schema ${SCHEMA_POR_AMBIENTE[ambiente]}: ejecutar en Supabase → SQL Editor ` +
-        `IntegracionEloquaOracleSalesCloud/sql/002_seguimiento_cliente.sql, 003_validacion_contacto.sql y 004_unificar_duplicados.sql (${error.message}).`,
+        `IntegracionEloquaOracleSalesCloud/sql/002_seguimiento_cliente.sql a 006_codigo_crm_inactivo.sql (${error.message}).`,
     );
   }
   if (error) fallo(ambiente, error);
+  if (cambios.paso_actual || cambios.estado) {
+    avisar(ambiente, { id, ...(cambios.paso_actual ? { paso: cambios.paso_actual } : {}), ...(cambios.estado ? { estado: cambios.estado } : {}) });
+  }
+}
+
+/**
+ * VALIDAR encontró códigos CRM inactivos junto con activos: crea el clon con solo los inactivos
+ * (queda CODIGO_INACTIVO, `clonada_de` = la original) y deja en la original solo los activos
+ * (`_programas_recibidos` guarda lo que mandó Eloqua). Devuelve el id del clon.
+ */
+export async function clonarCodigosInactivos(
+  ambiente: Exclude<Ambiente, "demo">,
+  s: Solicitud,
+  activos: string[],
+  inactivos: string[],
+  motivo: string,
+  eventos: EventoNuevo[],
+): Promise<number> {
+  const q = db(ambiente);
+  const { data, error } = await q
+    .from("solicitud")
+    .insert({
+      lote_id: s.lote_id,
+      dni: s.dni,
+      payload: { ...s.payload, CTRSalesPrograma_c: inactivos.join("::"), _programas_recibidos: s.payload?.CTRSalesPrograma_c ?? null },
+      estado: "CODIGO_INACTIVO",
+      paso_actual: "CODIGO_CRM_INACTIVO",
+      error_paso: "CODIGO_CRM_INACTIVO",
+      error_tipo: "VALIDACION",
+      error_motivo: motivo,
+      clonada_de: s.id,
+    })
+    .select("id")
+    .single();
+  if (error && (error.code === "42703" || error.code === "23514")) {
+    throw new Error(`Falta correr IntegracionEloquaOracleSalesCloud/sql/006_codigo_crm_inactivo.sql en ${SCHEMA_POR_AMBIENTE[ambiente]} (${error.message}).`);
+  }
+  if (error) fallo(ambiente, error);
+  const clon = (data as { id: number }).id;
+  await registrarEventos(ambiente, clon, eventos);
+  const { error: e2 } = await q
+    .from("solicitud")
+    .update({
+      payload: { ...s.payload, CTRSalesPrograma_c: activos.join("::"), _programas_recibidos: s.payload?.CTRSalesPrograma_c ?? null },
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", s.id);
+  if (e2) fallo(ambiente, e2);
+  return clon;
+}
+
+// ─── Procesamiento de la cola (_lib/procesador) ──────────────────────────────
+
+type AmbienteReal = Exclude<Ambiente, "demo">;
+
+/** Guarda un envío en la cola como PENDIENTE: una solicitud por registro. */
+export async function encolar(ambiente: AmbienteReal, origen: string, registros: { dni: string; payload: Record<string, unknown> }[]): Promise<number[]> {
+  const q = db(ambiente);
+  const { data: lote, error } = await q.from("lote").insert({ origen, total: registros.length }).select("id").single();
+  if (error) fallo(ambiente, error);
+  const { data, error: e2 } = await q
+    .from("solicitud")
+    .insert(registros.map((r) => ({ ...r, lote_id: (lote as { id: number }).id, estado: "PENDIENTE" })))
+    .select("id");
+  if (e2) fallo(ambiente, e2);
+  const ids = (data as { id: number }[]).map((f) => f.id);
+  avisar(ambiente, ...ids.map((id) => ({ id, estado: "PENDIENTE" })));
+  return ids;
+}
+
+/** La siguiente PENDIENTE, de una en una y nunca dos del mismo DNI (función SQL de la cola). */
+export async function reclamarSolicitud(ambiente: AmbienteReal): Promise<Solicitud | null> {
+  const { data, error } = await db(ambiente).rpc("reclamar_solicitud");
+  if (error) fallo(ambiente, error);
+  const s = (data as Solicitud[])[0] ?? null;
+  if (s) avisar(ambiente, { id: s.id, estado: "EN_PROCESO", reinicio: true });
+  return s;
+}
+
+/** Devuelve a PENDIENTE las que quedaron EN_PROCESO porque se cortó la ejecución. */
+export async function liberarHuerfanas(ambiente: AmbienteReal, minutos: number): Promise<void> {
+  const { error } = await db(ambiente).rpc("liberar_huerfanas", { minutos });
+  if (error) fallo(ambiente, error);
+}
+
+export async function hayPendientes(ambiente: AmbienteReal): Promise<boolean> {
+  const { count, error } = await db(ambiente).from("solicitud").select("id", { count: "exact", head: true }).eq("estado", "PENDIENTE");
+  if (error) fallo(ambiente, error);
+  return (count ?? 0) > 0;
+}
+
+export async function colaPausada(ambiente: AmbienteReal): Promise<boolean> {
+  const { data, error } = await db(ambiente).from("control").select("pausado").eq("id", 1).maybeSingle();
+  if (error) fallo(ambiente, error);
+  return !!(data as { pausado: boolean } | null)?.pausado;
+}
+
+export interface ProgramaCola {
+  id: number;
+  codigo_crm: string;
+  estado: string;
+}
+
+export async function programasDeSolicitud(ambiente: AmbienteReal, solicitudId: number): Promise<ProgramaCola[]> {
+  const { data, error } = await db(ambiente).from("solicitud_programa").select("id,codigo_crm,estado").eq("solicitud_id", solicitudId);
+  if (error) fallo(ambiente, error);
+  return data as ProgramaCola[];
+}
+
+/** La fila del programa, creada o reutilizada en un reintento, ya EN_PROCESO. */
+export async function iniciarPrograma(ambiente: AmbienteReal, solicitudId: number, codigoCrm: string, orden: number): Promise<number> {
+  const { data, error } = await db(ambiente)
+    .from("solicitud_programa")
+    .upsert({ solicitud_id: solicitudId, codigo_crm: codigoCrm, orden, estado: "EN_PROCESO", error_paso: null, error_motivo: null, updated_at: new Date().toISOString() }, { onConflict: "solicitud_id,codigo_crm" })
+    .select("id")
+    .single();
+  if (error) fallo(ambiente, error);
+  avisar(ambiente, { id: solicitudId, programa: true });
+  return (data as { id: number }).id;
+}
+
+export async function actualizarPrograma(ambiente: AmbienteReal, id: number, cambios: Record<string, unknown>): Promise<void> {
+  const { error } = await db(ambiente).from("solicitud_programa").update({ ...cambios, updated_at: new Date().toISOString() }).eq("id", id);
+  if (error) fallo(ambiente, error);
+}
+
+export async function registrarEventoPrograma(ambiente: AmbienteReal, solicitudId: number, programaId: number | null, evento: EventoNuevo): Promise<void> {
+  const { error } = await db(ambiente).from("evento").insert({ ...evento, solicitud_id: solicitudId, programa_id: programaId });
+  if (error) fallo(ambiente, error);
+  avisar(ambiente, { id: solicitudId, paso: evento.paso, resultado: evento.resultado });
 }
 
 /** Crea una solicitud de prueba (lote propio, origen "plataforma") ya tomada en el paso indicado. */
@@ -403,4 +609,57 @@ export async function crearSolicitudPrueba(
     .single();
   if (e2) fallo(ambiente, e2);
   return data as Solicitud;
+}
+
+/* ── Corrección por el cliente (sql/002_seguimiento_cliente.sql) ─────────── */
+
+export interface Seguimiento {
+  codigo: string;
+  solicitud_original_id: number;
+  dni: string;
+  motivo: "DNI" | "RUC";
+  intentos: number;
+  estado: "ABIERTO" | "RESUELTO" | "DESCARTADO";
+  resuelto_por_id: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function leerSolicitud(ambiente: AmbienteReal, id: number): Promise<Solicitud | null> {
+  const { data, error } = await db(ambiente).from("solicitud").select("*").eq("id", id).maybeSingle();
+  if (error) fallo(ambiente, error);
+  return (data as Solicitud | null) ?? null;
+}
+
+export async function crearSeguimiento(ambiente: AmbienteReal, s: { codigo: string; solicitudId: number; dni: string; motivo: "DNI" | "RUC" }): Promise<void> {
+  const { error } = await db(ambiente).from("seguimiento").insert({ codigo: s.codigo, solicitud_original_id: s.solicitudId, dni: s.dni, motivo: s.motivo });
+  if (error) fallo(ambiente, error);
+}
+
+export async function leerSeguimiento(ambiente: AmbienteReal, codigo: string): Promise<Seguimiento | null> {
+  const { data, error } = await db(ambiente).from("seguimiento").select("*").eq("codigo", codigo).maybeSingle();
+  if (error) fallo(ambiente, error);
+  return (data as Seguimiento | null) ?? null;
+}
+
+export async function actualizarSeguimiento(ambiente: AmbienteReal, codigo: string, cambios: Partial<Pick<Seguimiento, "intentos" | "estado" | "resuelto_por_id">>): Promise<void> {
+  const { error } = await db(ambiente).from("seguimiento").update({ ...cambios, updated_at: new Date().toISOString() }).eq("codigo", codigo);
+  if (error) fallo(ambiente, error);
+}
+
+export async function registrarNotificacion(
+  ambiente: AmbienteReal,
+  n: { seguimiento: string; solicitudId: number; intento: number; canal: "CORREO" | "WHATSAPP"; destino: string; resultado: "ENVIADO" | "ERROR"; detalle: Record<string, unknown> },
+): Promise<void> {
+  const { error } = await db(ambiente).from("notificacion").insert({ seguimiento: n.seguimiento, solicitud_id: n.solicitudId, intento: n.intento, canal: n.canal, destino: n.destino, resultado: n.resultado, detalle: n.detalle });
+  if (error) fallo(ambiente, error);
+}
+
+/** El enlace del correo no dice el ambiente: el código se busca en Prod y luego en Test. */
+export async function buscarSeguimiento(codigo: string): Promise<{ ambiente: AmbienteReal; seguimiento: Seguimiento } | null> {
+  for (const ambiente of ["prod", "test"] as const) {
+    const seguimiento = await leerSeguimiento(ambiente, codigo);
+    if (seguimiento) return { ambiente, seguimiento };
+  }
+  return null;
 }

@@ -64,11 +64,21 @@ const CORREO_MASINFO = {
 function infobipOk(programaId: number, extra: { persona?: Record<string, unknown>; plantilla?: Record<string, unknown> } = {}): Def["eventos"] {
   const conv = `demo-conv-${programaId}`;
   return [
+    ...infobipInicio(programaId),
     ["INFOBIP_PERSONA", "OK", programaId, 900, { coincidencia: "party + teléfono", telefono_lambda: "válido", ...extra.persona }],
     ["INFOBIP_CONVERSACION", "OK", programaId, 1200, { accion: "creada", conversation_id: conv, cola: "GEN", asignada_a: "RDV" }],
     ["INFOBIP_PLANTILLA", "OK", programaId, 700, { plantilla: "robot_saludo_automatico", ...extra.plantilla }],
     ["INFOBIP_VINCULAR", "OK", programaId, 450, { CTRIdConversacionInfobip_c: conv }],
-    ["INFOBIP_ETIQUETAS", "OK", programaId, 650, { notas: 3, etiquetas: ["CRM", "Nuevo Lead", "cartera", "JP", "subdirección", "tipo", "programa"], reporteria: "ok" }],
+    ["INFOBIP_REPORTERIA", "OK", programaId, 300, { relacion_lead_conversacion: "ok", ultimo_rdv_por_sender: "ok" }],
+    ["INFOBIP_ETIQUETAS", "OK", programaId, 650, { notas: 3, etiquetas: ["CRM", "Nuevo Lead", "cartera", "JP", "subdirección", "tipo", "programa"], agente_id: "ok" }],
+  ];
+}
+
+/** Llamada aceptada y número/vendedor resueltos: lo que pasa antes de buscar a la persona. */
+function infobipInicio(programaId: number): Def["eventos"] {
+  return [
+    ["INFOBIP_LLAMADA", "OK", programaId, 150, { http: 200 }],
+    ["INFOBIP_NUMERO", "OK", programaId, 650, { cartera: "ME", sender: "51993240119", cola: "GEN: ME y CX", agente: "asignado" }],
   ];
 }
 
@@ -85,15 +95,6 @@ type Def = {
 function marcas({ correo = true, telefono = true } = {}): Def["eventos"] {
   return [
     [
-      "VALIDAR_CORREO",
-      "OK",
-      null,
-      correo ? 850 : 430,
-      correo
-        ? { valido: true, sintaxis: true, dominio_mx: true, buzon: "existe" }
-        : { valido: false, sintaxis: true, dominio_mx: false, motivo: "El dominio no recibe correo (sin registro MX)" },
-    ],
-    [
       "VALIDAR_TELEFONO",
       "OK",
       null,
@@ -101,6 +102,15 @@ function marcas({ correo = true, telefono = true } = {}): Def["eventos"] {
       telefono
         ? { valido: true, mensaje_prueba: "enviado", entrega: "DELIVERED" }
         : { valido: false, mensaje_prueba: "enviado", entrega: "UNDELIVERABLE", motivo: "Sin confirmación de entrega en 30 s" },
+    ],
+    [
+      "VALIDAR_CORREO",
+      "OK",
+      null,
+      correo ? 850 : 430,
+      correo
+        ? { valido: true, sintaxis: true, dominio_mx: true, buzon: "existe" }
+        : { valido: false, sintaxis: true, dominio_mx: false, motivo: "El dominio no recibe correo (sin registro MX)" },
     ],
     ["CONTACTO_VALIDO", "OK", null, 1, { correo_valido: correo, telefono_valido: telefono, sigue: correo || telefono }],
   ];
@@ -134,8 +144,8 @@ function prog(id: number, codigo: string, extra: Partial<SolicitudPrograma>) {
 }
 
 const DEFS: Def[] = [
-  // Carné de extranjería: el servicio de DNI no lo reconoce, pero el mismo documento ya está en Oracle
-  // como extranjero → se salta la regla de validación. El lead ya existía: solo se actualiza.
+  // Carné de extranjería (9 dígitos): no es un DNI peruano, así que es extranjero
+  // → se salta la regla de validación. El lead ya existía: solo se actualiza.
   {
     s: { id: 1014, dni: "001234567", payload: payload("001234567", "Lucas", "300000200003", { EloquaPaisLead_c: "AR" }), estado: "OK", paso_actual: "FINALIZAR", error_paso: null, error_tipo: null, error_motivo: null, error_detalle: null, contacto_party_id: "300000900014", contacto_party_number: "900014", recibido_at: haceMin(6) },
     programas: [prog(2014, "300000200003", { accion: "ACTUALIZADO", lead_id: "300000700014", lead_number: "510014" })],
@@ -143,7 +153,7 @@ const DEFS: Def[] = [
       ["VALIDAR", "OK", null, 3],
       ...marcas({ telefono: false }),
       ["VALIDAR_DNI", "OK", null, 610, { valido: false, motivo: "No es un DNI peruano" }],
-      ["DNI_EXTRANJERO_ORACLE", "OK", null, 870, { mismo_documento_en_oracle: true, tipo_documento: "CARNET_EXTRANJERIA", party_number: "900014" }],
+      ["DNI_EXTRANJERO_ORACLE", "OK", null, 0, { documento: "001234567", digitos: 9, dni_peruano: false, extranjero: true, motivo: "No es un DNI peruano (8 dígitos)", se_salta_la_regla: true }],
       ["TIENE_RUC", "OK", null, 1, { tiene_ruc: false }],
       ["ES_CORRECCION", "OK", null, 1, { es_correccion: false }],
       ["BUSCAR_CONTACTO", "OK", null, 760, { encontrados: 1 }],
@@ -165,7 +175,7 @@ const DEFS: Def[] = [
       ["VALIDAR", "OK", null, 3],
       ...marcas(),
       ["VALIDAR_DNI", "OK", null, 700, { valido: false, motivo: "El DNI 7000013 no existe en el servicio de identidad" }],
-      ["DNI_EXTRANJERO_ORACLE", "OK", null, 820, { mismo_documento_en_oracle: false }],
+      ["DNI_EXTRANJERO_ORACLE", "OK", null, 0, { documento: "7000013", digitos: 7, dni_peruano: true, extranjero: false }],
       ["BUSCAR_DNI_POR_NOMBRE", "OK", null, 1400, { busqueda: "SOFIA DEMO EJEMPLO", coincidencias: 10, top: ["70000013", "70000113", "70001300"] }],
       ["CONFIRMAR_DNI_ORACLE", "OK", null, 2100, { descartados_no_contactar: [{ dni: "70000113", coincidencia: "94%", motivo: "DoNotContactFlag = Y" }], mejor: { dni: "70000013", coincidencia: "92%", en_oracle: true, party_number: "900013" }, nombre_oficial: "SOFIA DEMO EJEMPLO" }],
       ["TIENE_RUC", "OK", null, 1, { tiene_ruc: true }],
@@ -238,6 +248,7 @@ const DEFS: Def[] = [
       ["CREAR_LEAD", "OK", 2008, 2300, { LeadNumber: "510008" }],
       ["CREAR_ACTIVIDAD", "OK", 2008, 870],
       ["PRIORIDAD", "OK", 2008, 640],
+      ...infobipInicio(2008),
       ["INFOBIP_PERSONA", "ERROR", 2008, 4100, { http: 200, success: false, error: "People no tiene infobip_id sincronizado", correo_error: "enviado al RDV (cc gestordecuentascrmcentrum)" }],
     ],
   },
@@ -313,7 +324,7 @@ const DEFS: Def[] = [
       ["SIN_CONTACTO_VALIDO", "OK", null, 20, { sale_de_la_cola: true, correo_valido: false, telefono_valido: false }],
     ],
   },
-  // El nombre no coincide (63%) y ninguna coincidencia por nombre llega a 75% en Oracle: se avisa al
+  // El nombre no coincide (63%) y ninguna coincidencia por nombre llega a 80% en Oracle: se avisa al
   // cliente (intento 1: correo + WhatsApp) y queda EN ESPERA de su corrección.
   {
     s: { id: 1003, dni: "70000003", payload: payload("70000003", "Raul", "300000200002"), estado: "EN_ESPERA", paso_actual: "NOTIFICAR_DNI", error_paso: null, error_tipo: null, error_motivo: "Nombre no coincide con el DNI (63%) · notificado: correo + WhatsApp (SEG-7K2F)", error_detalle: null, contacto_party_id: null, contacto_party_number: null, recibido_at: haceMin(110) },
@@ -322,9 +333,9 @@ const DEFS: Def[] = [
       ["VALIDAR", "OK", null, 3],
       ...marcas(),
       ["VALIDAR_DNI", "OK", null, 690, { valido: false, dni_existe: true, coincidencia_nombre: "63%", nombre_registrado: "RAUL ALBERTO QUISPE MAMANI" }],
-      ["DNI_EXTRANJERO_ORACLE", "OK", null, 790, { mismo_documento_en_oracle: false }],
+      ["DNI_EXTRANJERO_ORACLE", "OK", null, 0, { documento: "70000003", digitos: 8, dni_peruano: true, extranjero: false }],
       ["BUSCAR_DNI_POR_NOMBRE", "OK", null, 1350, { busqueda: "RAUL DEMO EJEMPLO", coincidencias: 10, mejor: "71%" }],
-      ["CONFIRMAR_DNI_ORACLE", "OK", null, 1900, { ninguna_mayor_a: "75%", mejor: { dni: "70000303", coincidencia: "71%", en_oracle: true } }],
+      ["CONFIRMAR_DNI_ORACLE", "OK", null, 1900, { ninguna_mayor_a: "80%", mejor: { dni: "70000303", coincidencia: "71%", en_oracle: true } }],
       ["NOTIFICAR_DNI", "OK", null, 1200, { seguimiento: "SEG-7K2F", intento: 1, canales: ["correo", "whatsapp"], correo: "raul.demo@ejemplo.com" }],
     ],
   },
@@ -336,9 +347,9 @@ const DEFS: Def[] = [
       ["VALIDAR", "OK", null, 3],
       ...marcas(),
       ["VALIDAR_DNI", "OK", null, 640, { valido: false, dni_existe: true, coincidencia_nombre: "68%" }],
-      ["DNI_EXTRANJERO_ORACLE", "OK", null, 760, { mismo_documento_en_oracle: false }],
+      ["DNI_EXTRANJERO_ORACLE", "OK", null, 0, { documento: "70000003", digitos: 8, dni_peruano: true, extranjero: false }],
       ["BUSCAR_DNI_POR_NOMBRE", "OK", null, 1300, { busqueda: "RAUL A DEMO EJEMPLO", coincidencias: 10, mejor: "70%" }],
-      ["CONFIRMAR_DNI_ORACLE", "OK", null, 1800, { ninguna_mayor_a: "75%" }],
+      ["CONFIRMAR_DNI_ORACLE", "OK", null, 1800, { ninguna_mayor_a: "80%" }],
       ["NOTIFICAR_DNI", "OK", null, 1100, { seguimiento: "SEG-7K2F", intento: 2, canales: ["correo", "whatsapp (último)"], siguiente: "desde el intento 3 solo correo" }],
     ],
   },

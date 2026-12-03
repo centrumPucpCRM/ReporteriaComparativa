@@ -34,7 +34,7 @@ export interface ChatHistory {
   stale: boolean;
 }
 
-function config() {
+export function config() {
   const baseUrl = readEnvValue("INFOBIPEXT_API_URL").replace(/\/+$/, "");
   const token = readEnvValue("INFOBIPEXT_API_TOKEN");
   if (!baseUrl || !token) {

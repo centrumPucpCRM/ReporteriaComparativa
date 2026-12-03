@@ -5,11 +5,18 @@ import { leerAmbiente, obtenerDetalle } from "../../_lib/repo";
 import { descartarSolicitudes, reintentarSolicitudes } from "../../actions";
 import { BotonAccion } from "../../_components/controles";
 import FlujoSolicitud from "../../_components/FlujoSolicitud";
+import RefrescoCola from "../../_components/RefrescoCola";
 import { AvisoError, BASE, EstadoBadge, Tarjeta, nombreContacto } from "../../_components/ui";
 
 export const dynamic = "force-dynamic";
-// Las acciones de prueba esperan la entrega del WhatsApp (hasta 25 s) más los pasos de identidad.
-export const maxDuration = 60;
+// Reintentar procesa la cola al responder: cada solicitud tarda hasta unos 230 s.
+export const maxDuration = 300;
+
+/** De recibida a terminada, incluida la espera en la cola. */
+function duracionTexto(desde: string, hasta: string): string {
+  const s = Math.max(0, Math.round((Date.parse(hasta) - Date.parse(desde)) / 1000));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}
 
 function Dato({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -41,6 +48,7 @@ export default async function SolicitudPage({ params }: { params: Promise<{ id: 
       {error && <AvisoError mensaje={error} />}
       {detalle && (
         <>
+          <RefrescoCola ambiente={ambiente} id={detalle.solicitud.id} activo={ambiente !== "demo" && ["PENDIENTE", "EN_PROCESO"].includes(detalle.solicitud.estado)} />
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h2 className="flex items-center gap-3 text-2xl font-bold text-gray-900">
@@ -49,6 +57,7 @@ export default async function SolicitudPage({ params }: { params: Promise<{ id: 
               <p className="mt-1 text-sm text-gray-500">
                 DNI <span className="font-mono">{detalle.solicitud.dni}</span> · {nombreContacto(detalle.solicitud)} · recibida{" "}
                 {formatoFecha(detalle.solicitud.recibido_at)}
+                {detalle.solicitud.procesado_at && <> · tardó {duracionTexto(detalle.solicitud.recibido_at, detalle.solicitud.procesado_at)}</>}
               </p>
             </div>
             {(detalle.solicitud.estado === "ERROR" || detalle.solicitud.estado === "PARCIAL") && (

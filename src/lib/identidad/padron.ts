@@ -25,7 +25,7 @@ import {
   shardEmpresa,
   shardNombre,
   shardRuc,
-  similitud,
+  compararNombre,
   similitudEmpresa,
 } from "./texto";
 
@@ -62,6 +62,8 @@ export interface Candidato {
   nombre: string;
   /** 0 a 1. */
   similitud: number;
+  /** Personas: la palabra escrita de 4+ letras que menos se parece (regla de UMBRAL_PALABRA). */
+  peorPalabra?: number;
 }
 
 /* ── Cache en memoria (vive mientras la función esté tibia) ──────────────── */
@@ -189,7 +191,8 @@ export async function buscarPersonasPorNombre(nombreLead: string, limite = 10): 
       const nombre = l.slice(corte + 1);
       // El shard mezcla claves de otras palabras (colisiones del hash): solo cuentan las que calzan.
       if (!clavesIndicePersona(nombre).some((c) => claves.has(c))) continue;
-      cands.set(dni, { documento: dni, nombre, similitud: similitud(nombreLead, nombre) });
+      const c = compararNombre(nombreLead, nombre);
+      cands.set(dni, { documento: dni, nombre, similitud: c.puntaje, peorPalabra: c.peorPalabra });
     }
   }
   return mejores(cands, limite);

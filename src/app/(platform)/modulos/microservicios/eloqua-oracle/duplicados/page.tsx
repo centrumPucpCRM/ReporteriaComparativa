@@ -28,7 +28,7 @@ export default async function DuplicadosPage({ searchParams }: { searchParams: P
     <div className="mx-auto max-w-6xl space-y-4 px-4 py-8">
       <Encabezado
         titulo="Duplicados por DNI"
-        descripcion="DNI con más de un contacto en Oracle. La búsqueda es exacta, con y sin ceros a la izquierda (3040421 = 03040421). El servicio los unifica: se queda el del lead más reciente, le pasa los leads y actividades de los otros y elimina los que quedan vacíos. Pendientes = algún contacto no se pudo eliminar o la unificación falló."
+        descripcion="DNI con más de un contacto en Oracle. La búsqueda es exacta, con y sin ceros a la izquierda (3040421 = 03040421). El servicio los unifica: se queda el del lead más reciente, le pasa los leads (también los convertidos), oportunidades y actividades de los otros y elimina los que quedan vacíos (Oracle los deja inactivos). Pendientes = algún contacto no se pudo eliminar o la unificación falló."
       >
         <Link href={todos ? `${BASE}/duplicados` : `${BASE}/duplicados?todos=1`} className="text-sm font-semibold text-violet-700 hover:underline">
           {todos ? "Solo pendientes" : "Ver también revisados"}
@@ -86,7 +86,7 @@ export default async function DuplicadosPage({ searchParams }: { searchParams: P
                         <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800">Se queda</span>
                       ) : (
                         <span className="text-gray-600">
-                          {c.leads_movidos ?? 0} leads y {c.actividades_movidas ?? 0} actividades movidos ·{" "}
+                          {c.leads_movidos ?? 0} leads, {c.oportunidades_movidas ?? 0} oportunidades y {c.actividades_movidas ?? 0} actividades movidos ·{" "}
                           {c.eliminado ? (
                             <span className="font-semibold text-gray-800">eliminado</span>
                           ) : (

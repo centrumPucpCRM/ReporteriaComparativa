@@ -13,10 +13,10 @@ const GRUPOS: { titulo: string; descripcion: string; campos: readonly Campo[] }[
     campos: CAMPOS_ELOQUA.lead,
   },
   {
-    titulo: "Datos de admisión (opcional)",
+    titulo: "Datos del contacto (formularios Más info y Admisión)",
     descripcion:
-      "Solo si CTREloquaTipoDeFormulario_c = ADMISION. No se escriben en Oracle: van en el correo al cliente del final del flujo (plantilla de admisión).",
-    campos: CAMPOS_ELOQUA.admision,
+      "Llave = atributo del contacto en Oracle. Se escriben al crear y al actualizar si vienen con valor (gana lo más reciente; uno que no viene no borra nada). Si Oracle rechaza alguno, los demás se guardan igual y el evento explica cuál y por qué. Dirección, moneda del salario y canal llegan pero aún no se escriben.",
+    campos: CAMPOS_ELOQUA.contacto,
   },
   {
     titulo: "Calculados por el servicio (no los manda Eloqua)",

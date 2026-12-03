@@ -20,7 +20,7 @@ export default async function EnEsperaPage({ searchParams }: { searchParams: Pro
     <div className="mx-auto max-w-6xl space-y-4 px-4 py-8">
       <Encabezado
         titulo="En espera del cliente"
-        descripcion="El DNI o RUC no coincidió al menos 75% con lo registrado. Se notificó al cliente con un id de seguimiento (1.º: correo + WhatsApp, 2.º: correo + último WhatsApp, desde el 3.º: solo correo). Cuando corrige y la identidad pasa, la solicitud se desatora sola."
+        descripcion="El DNI o RUC no coincidió al menos 80% con lo registrado. Se notificó al cliente con un id de seguimiento (1.º: correo + WhatsApp, 2.º: correo + último WhatsApp, desde el 3.º: solo correo). Cuando corrige y la identidad pasa, la solicitud se desatora sola."
       />
       {error && <AvisoError mensaje={error} />}
       {datos && (

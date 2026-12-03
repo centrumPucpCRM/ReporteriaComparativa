@@ -2,9 +2,10 @@
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
-import { DESCRIPCION_PASO, etiquetaPaso, type Ambiente } from "@/lib/eloqua-oracle";
+import { DESCRIPCION_PASO, etiquetaPaso, type Ambiente, type PasoId } from "@/lib/eloqua-oracle";
 import type { EventoPaso, QuePrueba, ResultadoIdentidad } from "@/lib/identidad/pasos";
 import { probarIdentidad, type EstadoServicioIdentidad } from "../actions";
+import TablaCandidatos, { filasCandidatos } from "../_components/TablaCandidatos";
 import { BASE, Tarjeta } from "../_components/ui";
 
 const VACIO = { dni: "", nombres: "", apellidos: "", ruc: "", empresa: "", correo: "", celular: "991967975", programa: "" };
@@ -20,8 +21,8 @@ const OPCIONES: { id: QuePrueba; label: string; ayuda: string }[] = [
     label: "Validar teléfono",
     ayuda: "Solo este paso: envía un WhatsApp de confirmación (plantilla contacto_validacion_numero_v1) y consulta la entrega cada segundo.",
   },
-  { id: "DNI", label: "Validar DNI", ayuda: "DNI + nombre: padrón SUNAT, ¿extranjero en Oracle?, búsqueda por nombre y ¿alguno ≥75% en Oracle?" },
-  { id: "RUC", label: "Validar RUC", ayuda: "¿Tiene RUC?, RUC + razón social, búsqueda por empresa y ¿alguno ≥75% en Oracle?" },
+  { id: "DNI", label: "Validar DNI", ayuda: "DNI + nombre: padrón SUNAT, ¿documento extranjero?, búsqueda por nombre y ¿alguno ≥80% en Oracle?" },
+  { id: "RUC", label: "Validar RUC", ayuda: "¿Tiene RUC?, RUC + razón social, búsqueda por empresa y ¿alguno ≥80% en Oracle?" },
   { id: "AMBOS", label: "DNI y RUC", ayuda: "Las dos ramas en orden, como en la cola: el RUC solo se valida si el DNI pasó." },
   { id: "TODO", label: "Todo el flujo", ayuda: "Correo y teléfono, luego DNI y RUC, en el orden del lienzo." },
 ];
@@ -61,9 +62,29 @@ function Campo({
 /** Lo que decidió el paso, en una línea (las decisiones son OK con la respuesta en el detalle). */
 export function decision(e: EventoPaso): { texto: string; tono: "verde" | "rojo" | "ambar" | "gris" } | null {
   const d = e.detalle as Record<string, unknown>;
-  if (e.resultado === "ERROR") return { texto: String(d.error ?? "Falló"), tono: "rojo" };
+  if (e.resultado === "ERROR") return { texto: String(d.error ?? d.motivo ?? "Falló"), tono: "rojo" };
   if (e.resultado === "OMITIDO") return { texto: String(d.motivo ?? "No aplica"), tono: "gris" };
   switch (e.paso) {
+    case "VALIDAR": {
+      const activos = (d.programas_activos as { codigo: string }[] | undefined) ?? [];
+      const inactivos = (d.programas_inactivos as { codigo: string; motivo: string }[] | undefined) ?? [];
+      const lista = inactivos.map((x) => `${x.codigo} (${x.motivo})`).join(", ");
+      if (!activos.length) return { texto: `No pasa · ningún código activo: ${lista}`, tono: "ambar" };
+      return inactivos.length
+        ? { texto: `Pasa con ${activos.length} activo(s) · DNI ${d.dni_normalizado} · a un clon: ${lista}`, tono: "ambar" }
+        : { texto: `Pasa · DNI ${d.dni_normalizado} · ${activos.length} programa(s) activo(s)`, tono: "verde" };
+    }
+    case "CODIGO_CRM_INACTIVO": {
+      const activos = (d.programas_activos as unknown[] | undefined) ?? [];
+      const inactivos = (d.programas_inactivos as { codigo: string; motivo: string }[] | undefined) ?? [];
+      if (!inactivos.length) return { texto: "No llega aquí · todos los códigos están activos", tono: "verde" };
+      const lista = inactivos.map((x) => `${x.codigo} (${x.motivo})`).join(", ");
+      return { texto: `${activos.length ? "Van a un clon" : "Se queda aquí"} · ${lista}`, tono: "ambar" };
+    }
+    case "BUSCAR_CONTACTO":
+      return !d.existe
+        ? { texto: `No existe nadie con ese DNI · sigue a ${etiquetaPaso("CREAR_CONTACTO")}`, tono: "verde" }
+        : { texto: `${d.encontrados} contacto(s) con ese DNI · sigue a ${etiquetaPaso(d.siguiente as PasoId)}`, tono: d.encontrados === 1 ? "verde" : "ambar" };
     case "VALIDAR_CORREO": {
       if (!d.valido) {
         const rebote = (d.rebote as Record<string, unknown> | undefined)?.detalle ?? (d.error as Record<string, unknown> | undefined)?.detalle;
@@ -92,23 +113,29 @@ export function decision(e: EventoPaso): { texto: string; tono: "verde" | "rojo"
         : { texto: "No · ninguno es válido", tono: "rojo" };
     case "SIN_CONTACTO_VALIDO":
       return { texto: String(d.motivo ?? "Sale de la cola"), tono: "rojo" };
-    case "VALIDAR_DNI":
     case "VALIDAR_RUC":
+      if (d.validado === false) return { texto: `Sigue · ${d.motivo ?? ""}`, tono: "gris" };
+      return d.valido
+        ? { texto: `Sí · el RUC existe${d.razon_social ? ` · ${d.razon_social}` : ""}`, tono: "verde" }
+        : { texto: `No existe · ${d.motivo ?? ""}`, tono: "ambar" };
+    case "VALIDAR_DNI":
       return d.valido
         ? { texto: `Sí · coincide ${d.coincidencia_nombre ?? d.coincidencia ?? ""}`.trim(), tono: "verde" }
         : { texto: `No · ${d.motivo ?? ""}`, tono: "ambar" };
     case "DNI_EXTRANJERO_ORACLE":
       return d.extranjero
-        ? { texto: `Sí · ${d.tipo_documento} en Oracle (party ${d.party_number}): se salta la regla`, tono: "verde" }
-        : { texto: d.mismo_documento_en_oracle ? "No · el documento está en Oracle como DNI" : "No · el documento no está en Oracle", tono: "ambar" };
+        ? { texto: `Sí · no es DNI peruano (${d.digitos} dígitos): se salta la regla`, tono: "verde" }
+        : { texto: "No · es DNI peruano: sigue con la búsqueda por nombre", tono: "ambar" };
     case "BUSCAR_DNI_POR_NOMBRE":
-    case "BUSCAR_RUC_POR_NOMBRE":
-      return { texto: `${d.coincidencias} coincidencia(s)${d.mejor ? ` · la mejor ${d.mejor}` : ""}`, tono: "gris" };
-    case "CONFIRMAR_DNI_ORACLE":
-    case "CONFIRMAR_RUC_ORACLE": {
+      return {
+        texto: `${d.coincidencias} coincidencia(s)${d.pasan_la_regla != null ? ` · ${d.pasan_la_regla} pasan la regla` : d.mejor ? ` · la mejor ${d.mejor}` : ""}`,
+        tono: "gris",
+      };
+    case "CONFIRMAR_DNI_ORACLE": {
       const m = d.mejor as Record<string, unknown> | undefined;
       if (m?.en_oracle) return { texto: `Sí · ${m.dni ?? m.ruc} (${m.coincidencia}) ya está en Oracle: sigue con ese documento`, tono: "verde" };
-      return { texto: d.ninguna_mayor_a ? `No · ninguna llega a ${d.ninguna_mayor_a}` : "No · ninguna de las ≥75% está en Oracle", tono: "ambar" };
+      if (d.ninguna_pasa) return { texto: `No · ninguna de las ${d.de} pasa la regla`, tono: "ambar" };
+      return { texto: d.ninguna_mayor_a ? `No · ninguna llega a ${d.ninguna_mayor_a}` : "No · ninguna de las que pasan la regla está en Oracle", tono: "ambar" };
     }
     case "TIENE_RUC":
       return d.tiene_ruc ? { texto: `Sí · ${d.ruc}`, tono: "gris" } : { texto: "No · sigue sin validar RUC", tono: "gris" };
@@ -123,32 +150,6 @@ export const TONO = {
   ambar: "text-amber-700",
   gris: "text-gray-600",
 };
-
-function TablaTop({ filas }: { filas: { documento: string; nombre: string; coincidencia: string }[] }) {
-  if (!filas.length) return null;
-  return (
-    <div className="overflow-x-auto rounded-lg border border-gray-200">
-      <table className="w-full text-xs">
-        <thead className="bg-gray-50 text-left font-semibold uppercase tracking-wide text-gray-500">
-          <tr>
-            <th className="px-3 py-2">Documento</th>
-            <th className="px-3 py-2">Nombre oficial</th>
-            <th className="px-3 py-2 text-right">Coincidencia</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-gray-100">
-          {filas.map((f) => (
-            <tr key={f.documento}>
-              <td className="px-3 py-1.5 font-mono text-gray-900">{f.documento}</td>
-              <td className="px-3 py-1.5 text-gray-700">{f.nombre}</td>
-              <td className={`px-3 py-1.5 text-right font-semibold ${parseInt(f.coincidencia) >= 75 ? "text-emerald-700" : "text-gray-500"}`}>{f.coincidencia}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
 
 /** Lo que pasó con el WhatsApp de confirmación: a quién, desde dónde, cada consulta de entrega y el error. */
 function DetalleTelefono({ d }: { d: Record<string, unknown> }) {
@@ -228,7 +229,7 @@ function DetalleCorreo({ d }: { d: Record<string, unknown> }) {
 function Paso({ e, n }: { e: EventoPaso; n: number }) {
   const dec = decision(e);
   const d = e.detalle as Record<string, unknown>;
-  const top = Array.isArray(d.top) ? (d.top as { documento: string; nombre: string; coincidencia: string }[]) : [];
+  const candidatos = filasCandidatos(d, e.paso);
   return (
     <li className="relative pl-10">
       <span className="absolute left-0 top-0 flex h-7 w-7 items-center justify-center rounded-full bg-violet-600 text-xs font-bold text-white">{n}</span>
@@ -255,7 +256,7 @@ function Paso({ e, n }: { e: EventoPaso; n: number }) {
         )}
         {e.paso === "VALIDAR_TELEFONO" && <DetalleTelefono d={d} />}
         {e.paso === "VALIDAR_CORREO" && <DetalleCorreo d={d} />}
-        <TablaTop filas={top} />
+        <TablaCandidatos {...candidatos} />
         <details className="text-xs">
           <summary className="cursor-pointer text-gray-400 hover:text-gray-600">Qué hace este paso y respuesta completa</summary>
           <p className="mt-2 text-gray-600">{DESCRIPCION_PASO[e.paso]}</p>
@@ -311,18 +312,22 @@ function Veredicto({ r, solicitudId }: { r: ResultadoIdentidad; solicitudId: num
       )}
       {dni && (dni.estado === "VALIDADO" || dni.estado === "CORREGIDO") && (
         <div>
-          DNI {dni.estado === "CORREGIDO" ? "corregido" : "validado"}: <span className="font-mono font-semibold">{dni.dni}</span> · {dni.partido.nombres} /{" "}
-          {dni.partido.apellidoPaterno} {dni.partido.apellidoMaterno} ({Math.round(dni.coincidencia * 100)}%, {dni.fuente})
+          DNI {dni.estado === "CORREGIDO" ? "corregido" : "validado"}: <span className="font-mono font-semibold">{dni.dni}</span> · {dni.partido.nombres} ({Math.round(dni.coincidencia * 100)}%, {dni.fuente})
         </div>
       )}
       {dni?.estado === "EXTRANJERO" && (
         <div>
-          Documento extranjero ({dni.tipoDocumento}) en Oracle: se salta la regla y no se marca como validado.
+          Documento extranjero ({dni.documento}, {dni.digitos} dígitos): no es DNI peruano, se salta la regla y no se marca como validado.
         </div>
       )}
-      {ruc && (ruc.estado === "VALIDADO" || ruc.estado === "CORREGIDO") && (
+      {ruc?.estado === "VALIDADO" && (
         <div>
-          RUC {ruc.estado === "CORREGIDO" ? "corregido" : "validado"}: <span className="font-mono font-semibold">{ruc.ruc}</span> · {ruc.razonSocial}
+          RUC existe: <span className="font-mono font-semibold">{ruc.ruc}</span> · {ruc.razonSocial}
+        </div>
+      )}
+      {ruc?.estado === "OMITIDO" && (
+        <div>
+          RUC <span className="font-mono font-semibold">{ruc.ruc}</span> no empieza con 20: sigue sin validar y no se usa para la cuenta.
         </div>
       )}
       {solicitudId && (
@@ -402,9 +407,15 @@ export default function ProbarIdentidad({ ambiente, estado }: { ambiente: Ambien
             </>
           )}
           <details className="text-sm">
-            <summary className="cursor-pointer text-xs font-semibold text-gray-500">Datos para la solicitud de prueba (opcional)</summary>
+            <summary className="cursor-pointer text-xs font-semibold text-gray-500">Datos para la solicitud de prueba</summary>
             <div className="mt-3 space-y-3">
-              <Campo label="Programa (CTRSalesPrograma_c)" valor={f.programa} onChange={set("programa")} mono />
+              <Campo
+                label="Programa (CTRSalesPrograma_c)"
+                valor={f.programa}
+                onChange={set("programa")}
+                placeholder="Código CRM de un programa Activo (varios con ::)"
+                mono
+              />
             </div>
           </details>
 
