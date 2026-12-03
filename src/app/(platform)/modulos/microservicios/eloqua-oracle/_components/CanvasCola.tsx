@@ -177,6 +177,15 @@ export default function CanvasCola({ cola: real, umbralDni, tiempos, ambiente }:
                 {m.estado === "SIN_CONTACTO" && <span className="ml-2 rounded bg-rose-100 px-1.5 text-[10px] font-semibold text-rose-800">fuera de la cola</span>}
                 {m.estado === "EN_ESPERA" && <span className="ml-2 rounded bg-amber-100 px-1.5 text-[10px] font-semibold text-amber-800">en espera</span>}
                 {m.estado === "CODIGO_INACTIVO" && <span className="ml-2 rounded bg-orange-100 px-1.5 text-[10px] font-semibold text-orange-800">código inactivo</span>}
+                {m.info && (
+                  <>
+                    <div className="truncate text-xs text-gray-700">
+                      {m.info.nombre}
+                      {m.info.correo && <span className="text-gray-500"> · {m.info.correo}</span>}
+                    </div>
+                    {m.info.programa && <div className="text-xs text-gray-500">Programa: {m.info.programa}</div>}
+                  </>
+                )}
                 {m.motivo && <div className="line-clamp-2 text-xs text-gray-500">{m.motivo}</div>}
                 {!simulado && m.estado === "CODIGO_INACTIVO" && <CorregirCodigoCrm key={`codigo-${m.id}`} id={m.id} />}
                 {!simulado && m.estado !== "CODIGO_INACTIVO" && m.estado !== "EN_PROCESO" && (
@@ -459,8 +468,8 @@ function tarjetaFicha(id: number, dni: string, i: InfoFicha, estado: string, mot
   return {
     titulo: `#${id} · ${recorta(i.nombre, 34)}`,
     lineas: [
-      `DNI ${dni || "—"}`,
-      ...(i.programa ? [`Programa ${recorta(i.programa, 48)}`] : []),
+      `DNI ${dni || "—"}${i.correo ? ` · ${recorta(i.correo, 40)}` : ""}`,
+      ...(i.programa ? [`Programa: ${recorta(i.programa, 70)}`] : []),
       estado,
       ...(motivo ? [recorta(motivo.replace(/\s+/g, " "), 60)] : []),
       ...(i.observacion ? [recorta(i.observacion, 60)] : []),

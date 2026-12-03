@@ -31,6 +31,7 @@ import {
   variantesDni,
 } from "@/lib/eloqua-oracle";
 import { demoDetalles, demoDuplicados } from "./demo";
+import { programasPorCodigo } from "@/lib/oracle-crm";
 
 export async function leerAmbiente(): Promise<Ambiente> {
   const v = (await cookies()).get(COOKIE_AMBIENTE)?.value;
@@ -118,7 +119,7 @@ export async function obtenerCola(ambiente: Ambiente): Promise<Cola> {
   } else {
     // Nombre, programa y nota salen del payload (para el tooltip de cada ficha del lienzo), sin traer el payload entero.
     const columnas =
-      "id, dni, estado, paso_actual, error_paso, error_motivo, recibido_at, nombre:payload->>FirstName, apellido:payload->>LastName, programa:payload->>CTRSalesPrograma_c, observacion:payload->>CTRObservacion_c";
+      "id, dni, estado, paso_actual, error_paso, error_motivo, recibido_at, nombre:payload->>FirstName, apellido:payload->>LastName, programa:payload->>CTRSalesPrograma_c, observacion:payload->>CTRObservacion_c, correo:payload->>EmailAddress";
     const [vivas, fuera] = await Promise.all([
       db(ambiente)
         .from("solicitud")
@@ -139,7 +140,41 @@ export async function obtenerCola(ambiente: Ambiente): Promise<Cola> {
     filas = [...(vivas.data as FilaCola[]), ...(fuera.data as FilaCola[])];
   }
 
-  return armarCola(filas);
+  return conNombresDePrograma(armarCola(filas), ambiente);
+}
+
+/** Nombres de programa por código CRM (catálogo de Oracle), 30 min en memoria: el dashboard se relee cada pocos segundos. */
+const NOMBRES_PROGRAMA = new Map<string, { nombre: string | null; en: number }>();
+const NOMBRE_VIGENTE_MS = 30 * 60_000;
+
+/** «Nombre (código)» de cada código CRM; «No existe en Oracle (código)» si no está; el código solo si Oracle no responde. */
+export async function nombresPrograma(codigos: string[]): Promise<Map<string, string>> {
+  const ahora = Date.now();
+  const faltan = [...new Set(codigos)].filter((c) => /^\d+$/.test(c) && !(NOMBRES_PROGRAMA.get(c) && ahora - NOMBRES_PROGRAMA.get(c)!.en < NOMBRE_VIGENTE_MS));
+  if (faltan.length) {
+    try {
+      const cat = await programasPorCodigo(faltan);
+      for (const c of faltan) NOMBRES_PROGRAMA.set(c, { nombre: cat.get(c)?.nombre ?? null, en: ahora });
+    } catch {
+      // Sin Oracle se muestra el código solo; se vuelve a intentar en la siguiente lectura.
+    }
+  }
+  return new Map(
+    codigos.map((c) => {
+      const n = NOMBRES_PROGRAMA.get(c);
+      return [c, !n ? c : n.nombre ? `${n.nombre} (${c})` : `No existe en Oracle (${c})`];
+    }),
+  );
+}
+
+/** Reemplaza los códigos de cada ficha por «Nombre (código)». En Demo los códigos son de mentira: quedan tal cual. */
+async function conNombresDePrograma(cola: Cola, ambiente: Ambiente): Promise<Cola> {
+  if (ambiente === "demo") return cola;
+  const infos = [...cola.enCola.map((s) => s.info), ...Object.values(cola.porPaso).flatMap((p) => p.muestras.map((m) => m.info))];
+  const codigosDe = (programa: string) => programa.split(",").map((c) => c.trim()).filter(Boolean);
+  const nombres = await nombresPrograma(infos.flatMap((i) => codigosDe(i.programa)));
+  for (const i of infos) i.programa = codigosDe(i.programa).map((c) => nombres.get(c) ?? c).join(" · ");
+  return cola;
 }
 
 /**

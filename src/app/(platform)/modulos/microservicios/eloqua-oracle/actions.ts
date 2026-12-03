@@ -153,7 +153,7 @@ export async function corregirCodigoCrm(id: number, texto: string): Promise<Resu
     if (amb === "demo") return `Demo: ${codigos.join(", ")} es válido, pero no se guarda nada`;
     await repo.corregirCodigoCrm(amb, id, codigos, usuario);
     await procesarDespues(amb);
-    return `Código corregido (${codigos.map((c) => `${c} · ${catalogo.get(c)!.nombre}`).join(", ")}): la solicitud #${id} retoma el flujo desde Validar`;
+    return `Código corregido a ${codigos.map((c) => `${catalogo.get(c)!.nombre} (${c})`).join(", ")}: la solicitud #${id} retoma el flujo desde Validar`;
   });
 }
 

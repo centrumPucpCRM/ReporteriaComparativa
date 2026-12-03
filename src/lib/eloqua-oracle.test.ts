@@ -26,8 +26,10 @@ describe("tarjeta de la ficha en el lienzo", () => {
   });
   it("datos básicos de la fila: nombre, programas y nota, desde los campos sueltos o el payload", () => {
     const base = { id: 1, dni: "73040421", estado: "PENDIENTE" as const, paso_actual: null, error_paso: null, error_motivo: null, recibido_at: "2026-12-03T14:00:00Z" };
-    assert.deepEqual(infoFicha({ ...base, nombre: "Andre", apellido: "Zambrano  Cueva", programa: "111::222", observacion: " Caso 01 " }), { nombre: "Andre Zambrano Cueva", programa: "111, 222", recibido: base.recibido_at, observacion: "Caso 01" });
+    assert.deepEqual(infoFicha({ ...base, nombre: "Andre", apellido: "Zambrano  Cueva", programa: "111::222", observacion: " Caso 01 " }), { nombre: "Andre Zambrano Cueva", correo: "", programa: "111, 222", recibido: base.recibido_at, observacion: "Caso 01" });
     assert.equal(infoFicha({ ...base, payload: { FirstName: "Sofía", LastName: "Demo" } }).nombre, "Sofía Demo");
+    assert.equal(infoFicha({ ...base, correo: " a@b.pe " }).correo, "a@b.pe");
+    assert.equal(infoFicha({ ...base, payload: { EmailAddress: "c@d.pe" } }).correo, "c@d.pe");
     assert.equal(infoFicha(base).nombre, "Sin nombre");
   });
 });

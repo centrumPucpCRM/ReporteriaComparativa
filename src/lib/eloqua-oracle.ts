@@ -477,6 +477,7 @@ export interface Resumen {
 /** Lo que muestra el lienzo al pasar el mouse por una ficha: quién es sin abrirla. */
 export interface InfoFicha {
   nombre: string;
+  correo: string;
   programa: string;
   recibido: string;
   /** Nota del formulario (en las pruebas dice qué caso es). */
@@ -506,6 +507,7 @@ export type FilaCola = Pick<Solicitud, "id" | "dni" | "estado" | "paso_actual" |
   apellido?: string | null;
   programa?: string | null;
   observacion?: string | null;
+  correo?: string | null;
   payload?: Record<string, unknown>;
 };
 
@@ -531,6 +533,7 @@ export function infoFicha(f: FilaCola): InfoFicha {
   const nombre = [f.nombre ?? de("FirstName"), f.apellido ?? de("LastName")].filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
   return {
     nombre: nombre || "Sin nombre",
+    correo: (f.correo ?? de("EmailAddress")).trim(),
     programa: (f.programa ?? de("CTRSalesPrograma_c")).split("::").map((c) => c.trim()).filter(Boolean).join(", "),
     recibido: f.recibido_at,
     observacion: (f.observacion ?? de("CTRObservacion_c")).trim(),
