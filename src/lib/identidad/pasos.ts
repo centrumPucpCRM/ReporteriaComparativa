@@ -140,8 +140,8 @@ export type ProgramaInactivo = { codigo: string; nombre: string | null; estado: 
 /**
  * ok = sigue con `programas` (solo los activos); si `inactivos` no está vacío, el worker clona la
  * solicitud con esos códigos y el clon queda CODIGO_INACTIVO.
- * FALTAN = sin DNI o sin programa (ERROR de validación) · INACTIVO = ningún código activo (la
- * solicitud queda CODIGO_INACTIVO) · ERROR = el catálogo de Oracle no respondió (se reintenta).
+ * INACTIVO = ningún código activo o no trae código (la solicitud queda CODIGO_INACTIVO, esperando el código
+ * correcto) · ERROR = el catálogo de Oracle no respondió (se reintenta). FALTAN ya no se usa (03/12/2026).
  */
 export type SalidaEntrada =
   | { ok: true; dni: string; programas: string[]; inactivos: ProgramaInactivo[] }
@@ -175,10 +175,16 @@ export async function validarEntrada(payload: Record<string, unknown>): Promise<
     ...(dni ? {} : { sin_dni: "No trae DNI: se buscará por su nombre en Validar DNI" }),
   };
   if (faltan.length) {
-    const motivo = "Falta el programa (CTRSalesPrograma_c)";
+    // Sin código CRM no es un error: va al mismo desatorador que un código inactivo (pedido del usuario, 03/12/2026),
+    // donde se le pone el código correcto desde el dashboard y retoma desde Validar.
+    const inactivos: ProgramaInactivo[] = [{ codigo: "", nombre: null, estado: null, motivo: "No trae código CRM" }];
+    const motivo = "Código CRM inactivo: no trae código CRM (CTRSalesPrograma_c vacío)";
     return {
-      eventos: [{ paso: "VALIDAR", resultado: "ERROR", duracion_ms: Date.now() - t0, detalle: { ...base, faltan, motivo, error_tipo: "VALIDACION" } }],
-      salida: { ok: false, tipo: "FALTAN", motivo, faltan },
+      eventos: [
+        { paso: "VALIDAR", resultado: "OK", duracion_ms: Date.now() - t0, detalle: { ...base, faltan, codigo_activo: false, programas_inactivos: inactivos } },
+        { paso: "CODIGO_CRM_INACTIVO", resultado: "OK", duracion_ms: 0, detalle: { inactivos, motivo } },
+      ],
+      salida: { ok: false, tipo: "INACTIVO", motivo, dni, inactivos },
     };
   }
 

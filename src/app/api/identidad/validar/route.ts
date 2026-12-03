@@ -16,7 +16,7 @@ export const maxDuration = 60;
  *   que: CORREO · TELEFONO (unitarios) · CONTACTO (los dos + decisión) · DNI · RUC · AMBOS · TODO
  *   que: "VALIDAR" + "payload": <body de Eloqua> → paso VALIDAR (+ CODIGO_CRM_INACTIVO): { eventos, salida }
  *     salida.ok = sigue con `programas` (activos); si trae `inactivos`, el worker clona la solicitud con esos
- *     códigos y el clon queda CODIGO_INACTIVO · tipo FALTAN = ERROR de validación · INACTIVO = la solicitud
+ *     códigos y el clon queda CODIGO_INACTIVO · INACTIVO (también sin código CRM) = la solicitud
  *     queda CODIGO_INACTIVO · ERROR = el catálogo de Oracle no respondió (reintentable).
  *   que: "BUSCAR_CONTACTO" + "dni" → { evento, salida }: NO_EXISTE (crear) · EXISTE (actualizar) ·
  *     DUPLICADOS (unificar) · ERROR (Oracle no respondió: reintentar, nunca crear).

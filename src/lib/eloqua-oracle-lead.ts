@@ -127,8 +127,11 @@ export async function crearLead(n: NuevoLead): Promise<{ evento: EventoPaso; sal
       salida: { ok: true, ...r },
     };
   } catch (e) {
-    // 400 = Oracle rechazó un valor (p. ej. uno fuera de la lista de valores): reintentar no sirve.
-    const tipo = /respondió 400/.test(mensaje(e)) ? "VALIDACION" : "TEMPORAL";
+    // 400 = Oracle rechazó un valor (p. ej. uno fuera de la lista de valores): reintentar no sirve. Salvo cuando el 400
+    // viene del Groovy SincronizarInfobip de MklLeadVO (JBO-57001): ese llama a un servicio externo que a veces no
+    // responde a tiempo (~20 s, 03/12/2026), y con los mismos datos el reintento sí crea el lead.
+    const m = mensaje(e);
+    const tipo = /respondió 400/.test(m) && !/SincronizarInfobip|JBO-57001/.test(m) ? "VALIDACION" : "TEMPORAL";
     return {
       evento: { paso: "CREAR_LEAD", resultado: "ERROR", duracion_ms: Date.now() - t0, detalle: { error: mensaje(e), error_tipo: tipo, enviado: campos } },
       salida: { ok: false, motivo: mensaje(e) },
@@ -209,7 +212,7 @@ export async function actualizarLead(lead: LeadResumen, payload: Record<string, 
     await actualizarLeadOracle(lead.leadId, campos);
     return { evento: { paso: "ACTUALIZAR_LEAD", resultado: "OK", duracion_ms: Date.now() - t0, detalle: { LeadNumber: lead.leadNumber, enviado: campos } }, ok: true };
   } catch (e) {
-    const tipo = /respondió 400/.test(mensaje(e)) ? "VALIDACION" : "TEMPORAL";
+    const tipo = /respondió 400/.test(mensaje(e)) && !/SincronizarInfobip|JBO-57001/.test(mensaje(e)) ? "VALIDACION" : "TEMPORAL";
     return {
       evento: { paso: "ACTUALIZAR_LEAD", resultado: "ERROR", duracion_ms: Date.now() - t0, detalle: { LeadNumber: lead.leadNumber, error: mensaje(e), error_tipo: tipo, enviado: campos } },
       ok: false,
