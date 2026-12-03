@@ -11,7 +11,7 @@ import type { EventoPaso } from "@/lib/identidad/pasos";
 import { avisosEnviados } from "./aviso";
 import { ejecutarFlujoReal } from "./flujo-real";
 import { etapaIdentidad } from "./identidad";
-import { TELEFONO_PRUEBA } from "./infobip";
+import { TELEFONO_PRUEBA, TELEFONOS_FICTICIOS_TEST } from "./infobip";
 import * as repo from "./repo";
 import { urlPropia } from "@/lib/url-propia";
 
@@ -41,10 +41,17 @@ const NIVEL = Object.fromEntries(PASOS.map((p) => [p.id, p.nivel])) as Record<Pa
 const TIPOS_ERROR: TipoError[] = ["VALIDACION", "TEMPORAL", "PERMANENTE", "AUTENTICACION"];
 const mensaje = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Oracle es uno solo (no hay ambiente de prueba): hasta quitar el candado, solo corre con el celular de prueba. */
-function candado(s: Solicitud): string | null {
+/**
+ * Candado de Test (Oracle es uno solo): solo pasan tu celular, uno ficticio de TELEFONOS_FICTICIOS_TEST o ninguno, para
+ * no escribirle nunca a un número real ajeno. En Prod no hay candado: se procesa todo (03/12/2026, pedido del usuario).
+ */
+function candado(ambiente: AmbienteReal, s: Solicitud): string | null {
+  if (ambiente === "prod") return null;
   const celular = campoPayload(s.payload, "MobileNumber").replace(/\D/g, "");
-  return celular.endsWith(TELEFONO_PRUEBA.slice(-9)) ? null : "Candado activo: por ahora solo se procesan solicitudes con el celular de prueba. No se envió nada ni se tocó Oracle.";
+  if (!celular) return null;
+  const nueve = celular.slice(-9);
+  if (nueve === TELEFONO_PRUEBA.slice(-9) || TELEFONOS_FICTICIOS_TEST.some((f) => f.slice(-9) === nueve)) return null;
+  return `Candado de Test: solo se procesan solicitudes con tu celular (${TELEFONO_PRUEBA}), uno ficticio (${TELEFONOS_FICTICIOS_TEST.join(", ")}) o sin celular. No se envió nada ni se tocó Oracle.`;
 }
 
 async function etapaLeads(ambiente: AmbienteReal, s: Solicitud): Promise<void> {
@@ -125,7 +132,7 @@ async function etapaLeads(ambiente: AmbienteReal, s: Solicitud): Promise<void> {
 async function procesarUna(ambiente: AmbienteReal, tomada: Solicitud): Promise<void> {
   let s = tomada;
   try {
-    const bloqueo = candado(s);
+    const bloqueo = candado(ambiente, s);
     if (bloqueo) {
       await repo.actualizarSolicitud(ambiente, s.id, { estado: "ERROR", paso_actual: "VALIDAR", error_paso: "VALIDAR", error_tipo: "PERMANENTE", error_motivo: bloqueo });
       return;

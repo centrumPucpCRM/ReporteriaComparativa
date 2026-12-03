@@ -13,6 +13,11 @@ import { contactoPorPartyId, leadPorNumero } from "@/lib/oracle-crm";
 
 /** Celular del contacto de prueba en Oracle (ANDRE CUEVA, PartyNumber 1099550). */
 export const TELEFONO_PRUEBA = "51925934629";
+/**
+ * Celulares ficticios para los casos de prueba en Test (no son de nadie): pasan el candado del procesador para poder
+ * emular un celular ajeno o inválido, y Validar teléfono los da por inválidos sin escribirles. En Prod no hay candado.
+ */
+export const TELEFONOS_FICTICIOS_TEST = ["51999888777", "51900000000", "51911111111", "51922222222"];
 
 /**
  * Tope de espera, no lo que tarda: responde apenas InfobipExt termina. La página corre con

@@ -536,6 +536,15 @@ export async function validarCorreo(lead: LeadIdentidad): Promise<{ evento: Even
 /** VALIDAR_TELEFONO, unitario: WhatsApp de confirmación. `telefonoPrueba` lo manda a ese número (Test). */
 export async function validarTelefono(lead: LeadIdentidad, telefonoPrueba?: string): Promise<{ evento: EventoPaso; valido: boolean; messageId: string | null }> {
   const t0 = Date.now();
+  // Test: los mensajes solo van a tu celular. Un número distinto (ficticio) no se puede comprobar: queda inválido sin
+  // escribirle a nadie, como pasaría con un celular ajeno o inexistente en Prod.
+  if (telefonoPrueba && (lead.celular ?? "").replace(/\D/g, "") && !(lead.celular ?? "").replace(/\D/g, "").endsWith(telefonoPrueba.slice(-9))) {
+    return {
+      evento: { paso: "VALIDAR_TELEFONO", resultado: "OK", duracion_ms: 0, detalle: { telefono: lead.celular, valido: false, ficticio: true, motivo: "Test: celular ficticio, se toma como inválido sin enviarle nada" } },
+      valido: false,
+      messageId: null,
+    };
+  }
   const r = await probarTelefono(lead.celular ?? "", lead.nombre, telefonoPrueba);
   return { evento: { paso: "VALIDAR_TELEFONO", resultado: "OK", duracion_ms: Date.now() - t0, detalle: r.detalle }, valido: r.valido, messageId: r.messageId };
 }

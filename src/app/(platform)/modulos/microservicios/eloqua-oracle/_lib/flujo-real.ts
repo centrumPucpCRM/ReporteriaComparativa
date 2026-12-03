@@ -25,6 +25,7 @@ import { enviarCorreoSmtp } from "@/lib/correo-smtp";
 import { contactoDetalle, historialContactabilidad, programasPorCodigo, recursoPorPartyNumber } from "@/lib/oracle-crm";
 import { completarAsignacion, obtenerRdv, registrarAuditoria } from "@/lib/regla-ventas";
 import { TELEFONO_PRUEBA, confirmarVinculo } from "./infobip";
+import { normalizarTelefono } from "@/lib/identidad/contacto";
 
 export interface EntradaFlujoReal {
   /**
@@ -88,15 +89,20 @@ export async function ejecutarFlujoReal(e: EntradaFlujoReal, o: ObservadorFlujo)
   emitir(b.evento);
   if (b.salida.estado === "ERROR") return detener("BUSCAR_CONTACTO", b.salida.motivo);
 
+  // Prod: sin candados, el celular y el WhatsApp son los del cliente. Test: siempre tu celular y solo tu contacto
+  // (Oracle es uno solo; así nunca se le escribe ni se le cambia el teléfono a un cliente real).
+  const enProd = e.ambiente === "prod";
+  const celularCliente = normalizarTelefono(campoPayload(e.payload ?? {}, "MobileNumber")).numero ?? "";
+
   // Lo que trae la solicitud para el contacto: identidad validada (todo el nombre en Nombres y un espacio en el
-  // apellido), campos del formulario, RUC validado. El celular es siempre el de prueba (candado del procesador).
+  // apellido), campos del formulario, RUC validado. En Test el celular es siempre el de prueba.
   const desdeSolicitud: DatosContacto = {
     ...datosContactoDeSolicitud(e.payload ?? {}, dni, e.correoValido, true),
     dni,
     correo: e.correo,
     correoValido: e.correoValido,
-    celular: TELEFONO_PRUEBA,
-    telefonoValido: true,
+    celular: enProd ? celularCliente : TELEFONO_PRUEBA,
+    telefonoValido: enProd ? (e.telefonoValido ?? null) : true,
   };
 
   let partyNumber: string;
@@ -120,10 +126,10 @@ export async function ejecutarFlujoReal(e: EntradaFlujoReal, o: ObservadorFlujo)
     partyNumber = c.salida.partyNumber;
     creado = nuevo;
   } else if (b.salida.estado === "DUPLICADOS") {
-    // Candado: unificar mueve leads y elimina contactos. Solo si todos son tuyos (tu celular o ninguno).
-    const detalles = await Promise.all(b.salida.contactos.map((c) => contactoDetalle(c.partyNumber)));
+    // Candado de Test: unificar mueve leads y elimina contactos. Solo si todos son tuyos (tu celular o ninguno).
+    const detalles = enProd ? [] : await Promise.all(b.salida.contactos.map((c) => contactoDetalle(c.partyNumber)));
     const ajeno = detalles.find((d) => d.celular && d.celular !== TELEFONO_PRUEBA);
-    if (ajeno || !detalles.some((d) => d.celular === TELEFONO_PRUEBA)) {
+    if (!enProd && (ajeno || !detalles.some((d) => d.celular === TELEFONO_PRUEBA))) {
       return detener("BUSCAR_CONTACTO", `Candado: ${ajeno ? `el contacto ${ajeno.partyNumber} tiene otro celular` : "ninguno de los duplicados tiene tu celular"} (${TELEFONO_PRUEBA}): el flujo real solo unifica tus contactos`);
     }
     o.inicio("UNIFICAR_CONTACTOS");
@@ -140,7 +146,7 @@ export async function ejecutarFlujoReal(e: EntradaFlujoReal, o: ObservadorFlujo)
 
   const contacto = await contactoDetalle(partyNumber);
   // Tras unificar, el que se queda puede ser el duplicado sin celular: Actualizar contacto le pone el tuyo.
-  if (!creado && contacto.celular !== TELEFONO_PRUEBA && !(unificado && !contacto.celular)) {
+  if (!enProd && !creado && contacto.celular !== TELEFONO_PRUEBA && !(unificado && !contacto.celular)) {
     return detener("BUSCAR_CONTACTO", `El contacto ${partyNumber} no tiene tu celular (${TELEFONO_PRUEBA}) en Oracle: el flujo real solo corre con tu contacto`);
   }
 
@@ -222,7 +228,7 @@ export async function ejecutarFlujoReal(e: EntradaFlujoReal, o: ObservadorFlujo)
         dni,
         contactoPartyId: contacto.partyId,
         contactoPartyNumber: contacto.partyNumber,
-        telefono: TELEFONO_PRUEBA,
+        telefono: enProd ? celularCliente : TELEFONO_PRUEBA,
         rdvPartyId: lead.ownerId,
         rdvPartyNumber: lead.rdvPartyNumber,
         codigoCrm,

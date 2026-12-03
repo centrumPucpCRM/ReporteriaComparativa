@@ -9,6 +9,7 @@
  *   solicitud. Si pasa, queda PENDIENTE y el procesador la sigue (contacto, lead, Infobip); si no, la página le
  *   muestra el nuevo motivo.
  */
+import { CORREO_AVISO_PRUEBA } from "./flujo-real";
 import { campoPayload, type Ambiente, type Solicitud } from "@/lib/eloqua-oracle";
 import {
   MAX_INTENTOS_PAGINA,
@@ -62,7 +63,9 @@ export async function avisarCorreccion(
   const abierta: CorreccionAbierta = { codigo, motivo, porque, abierta_at: mismo?.abierta_at ?? new Date().toISOString() };
   const payload = { ...s.payload, _correccion: abierta };
   const paso = PASO_AVISO[motivo];
-  const correo = campoPayload(payload, "EmailAddress");
+  // Test: el correo al cliente va siempre al correo de prueba (nunca a un cliente real). Prod: al cliente.
+  const correoCliente = campoPayload(payload, "EmailAddress");
+  const correo = ambiente === "prod" || !correoCliente ? correoCliente : CORREO_AVISO_PRUEBA();
   const base = { seguimiento: codigo, motivo_cliente: porque };
   let resumen: string;
 
