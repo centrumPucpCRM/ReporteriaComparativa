@@ -426,3 +426,6 @@ export async function enviarPlantillaDirecta(input: {
     },
   };
 }
+
+/** Llamada genérica (con los mismos reintentos), para módulos que usan endpoints que este cliente no envuelve. */
+export const infobipRequest = request;
