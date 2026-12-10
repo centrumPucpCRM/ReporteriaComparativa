@@ -4,15 +4,15 @@
  * Port de Infobip_Servicio_Cierre_AWS (src/logic.py, 10/12/2026): misma validación y mismas reglas de
  * seguridad. Nunca cierra por aproximación: busca el mensaje exacto en las conversaciones actualizadas
  * en la última hora, verifica cliente, número CENTRUM, canal y dirección, comprueba que el cliente no
- * escribió después y recién entonces hace PATCH {status: "CLOSED"}. Con dry_run (por defecto) solo
- * dice qué conversación cerraría.
+ * escribió después, deja una nota interna con el instante de cierre y recién entonces hace PATCH
+ * {status: "CLOSED"}. Con dry_run (por defecto) solo dice qué conversación cerraría (sin nota).
  *
  * Sin I/O propio: recibe la función que llama a Infobip, así se prueba con respuestas simuladas.
  */
 import { createHash } from "node:crypto";
 import type { InfobipResponse } from "@/lib/infobip";
 
-export type Llamar = <T>(method: "GET" | "PATCH", path: string, body?: unknown) => Promise<InfobipResponse<T>>;
+export type Llamar = <T>(method: "GET" | "PATCH" | "POST", path: string, body?: unknown) => Promise<InfobipResponse<T>>;
 
 export type Solicitud = {
   telefono_cliente: string;
@@ -31,7 +31,24 @@ export const A_REVISION = new Set([
   "SEARCH_TIME_LIMIT", "SEARCH_CANDIDATE_LIMIT", "REQUEST_EXPIRED",
 ]);
 
-export type ResultadoCierre = { status: "PREVIEW" | "CLOSED" | "ALREADY_CLOSED"; conversationId: string; changed: boolean | null; currentStatus?: string };
+export type ResultadoCierre = {
+  status: "PREVIEW" | "CLOSED" | "ALREADY_CLOSED";
+  conversationId: string;
+  changed: boolean | null;
+  currentStatus?: string;
+  /** Instante en que se confirmó el cierre (solo CLOSED). */
+  cerradoEn?: Date;
+};
+
+/**
+ * Nota interna que se deja en la conversación justo antes del PATCH (Infobip no dice si acepta notas en
+ * conversaciones cerradas). Si falla no frena el cierre. `yaCreada` evita repetirla en un reintento.
+ */
+export type OpcionesNota = {
+  texto: (instante: Date) => string;
+  yaCreada?: boolean;
+  alTerminar?: (r: { notaId: string | null; error?: string; texto: string }) => Promise<void>;
+};
 
 export class ErrorCierre extends Error {
   constructor(public codigo: string, public reintentable = false, public statusInfobip?: number) {
@@ -88,7 +105,7 @@ export class CierreInfobip {
     private opciones: { limite: number; minutosAtras?: number; maxCandidatos?: number; paralelo?: number },
   ) {}
 
-  private async pedir<T>(method: "GET" | "PATCH", path: string, params?: Record<string, string | number>, body?: unknown): Promise<T> {
+  private async pedir<T>(method: "GET" | "PATCH" | "POST", path: string, params?: Record<string, string | number>, body?: unknown): Promise<T> {
     if (Date.now() > this.opciones.limite) throw new ErrorCierre("SEARCH_TIME_LIMIT");
     const qs = params ? "?" + new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString() : "";
     const r = await this.llamar<T>(method, path + qs, body);
@@ -171,7 +188,7 @@ export class CierreInfobip {
     throw new ErrorCierre("MESSAGE_NOT_FOUND", true);
   }
 
-  async verificarYCerrar(cid: string, s: Solicitud): Promise<ResultadoCierre> {
+  async verificarYCerrar(cid: string, s: Solicitud, nota?: OpcionesNota): Promise<ResultadoCierre> {
     // Se vuelve a comprobar el mensaje aunque el id venga de un intento anterior.
     if (!(await this.mensajeExacto(cid, s))) throw new ErrorCierre("MESSAGE_NOT_FOUND", true);
     const conv = await this.pedir<Conversacion>("GET", CierreInfobip.ruta(cid));
@@ -188,6 +205,19 @@ export class CierreInfobip {
 
     if (s.dry_run) return { status: "PREVIEW", conversationId: cid, changed: false, currentStatus: actual };
 
+    if (nota && !nota.yaCreada) {
+      const texto = nota.texto(new Date()).slice(0, 4000);
+      let notaId: string | null = null;
+      let error: string | undefined;
+      try {
+        const n = await this.pedir<{ id?: string }>("POST", CierreInfobip.ruta(cid) + "/notes", undefined, { content: texto });
+        notaId = typeof n.id === "string" ? n.id : "";
+      } catch (e) {
+        error = e instanceof ErrorCierre ? [e.codigo, e.statusInfobip].filter(Boolean).join(" ") : "ERROR";
+      }
+      await nota.alTerminar?.({ notaId, error, texto });
+    }
+
     let cerrada: Conversacion | null = null;
     try {
       cerrada = await this.pedir<Conversacion>("PATCH", CierreInfobip.ruta(cid), undefined, { status: "CLOSED" });
@@ -195,13 +225,13 @@ export class CierreInfobip {
       // Otro proceso pudo cerrarla, o se perdió la respuesta: se confirma con un GET.
       if (!(e instanceof ErrorCierre) || !(e.reintentable || e.statusInfobip === 400 || e.codigo === "INFOBIP_INVALID_RESPONSE")) throw e;
       const check = await this.pedir<Conversacion>("GET", CierreInfobip.ruta(cid));
-      if (check.id === cid && check.status === "CLOSED") return { status: "CLOSED", conversationId: cid, changed: null };
+      if (check.id === cid && check.status === "CLOSED") return { status: "CLOSED", conversationId: cid, changed: null, cerradoEn: new Date() };
       throw e;
     }
     if (cerrada.id !== cid || cerrada.status !== "CLOSED") {
       const check = await this.pedir<Conversacion>("GET", CierreInfobip.ruta(cid));
       if (check.id !== cid || check.status !== "CLOSED") throw new ErrorCierre("CLOSE_NOT_CONFIRMED", true);
     }
-    return { status: "CLOSED", conversationId: cid, changed: true };
+    return { status: "CLOSED", conversationId: cid, changed: true, cerradoEn: new Date() };
   }
 }

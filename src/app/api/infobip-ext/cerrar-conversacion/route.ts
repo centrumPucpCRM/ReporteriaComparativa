@@ -1,7 +1,7 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { checkApiKey } from "@/lib/api-auth";
 import { ErrorCierre, idSolicitud, validarSolicitud } from "@/lib/infobip-cierre";
-import { hayQueProcesar, numerosCentrum, procesarCierre, publico, registrarCierre } from "@/lib/infobip-cierre-cola";
+import { hayQueProcesar, numerosCentrum, procesarCierre, publico, registrarCierre, registrarLog } from "@/lib/infobip-cierre-cola";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -30,6 +30,7 @@ export async function POST(req: NextRequest) {
     const solicitud = validarSolicitud(body, await numerosCentrum());
     const requestId = idSolicitud(solicitud);
     const fila = await registrarCierre(requestId, solicitud);
+    await registrarLog(requestId, "solicitud_recibida", { dry_run: solicitud.dry_run, estadoActual: fila.estado });
     if (!hayQueProcesar(fila)) return NextResponse.json(publico(fila), { status: fila.estado === "PROCESSING" ? 202 : 200 });
     after(() => procesarCierre(requestId).catch((e) => console.error(`[cierre ${requestId}]`, e)));
     return NextResponse.json(publico(fila), { status: 202 });

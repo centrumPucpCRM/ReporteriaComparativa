@@ -42,7 +42,7 @@ describe("idSolicitud", () => {
 // ---------- Infobip simulado ----------
 type Conv = { id: string; status: string; mensajes: { id: string; from: string; to: string; channel?: string; direction?: string; conversationId?: string }[] };
 
-function simulado(convs: Conv[], opciones: { patchFalla?: number; authError?: boolean } = {}) {
+function simulado(convs: Conv[], opciones: { patchFalla?: number; authError?: boolean; notaFalla?: number } = {}) {
   const llamadas: string[] = [];
   const llamar = (async (method: string, path: string, body?: unknown): Promise<InfobipResponse<unknown>> => {
     llamadas.push(`${method} ${path}`);
@@ -51,6 +51,11 @@ function simulado(convs: Conv[], opciones: { patchFalla?: number; authError?: bo
     const [ruta, qs] = path.split("?");
     const p = new URLSearchParams(qs ?? "");
     if (ruta === "/ccaas/1/conversations") return ok({ conversations: convs.map((c) => ({ id: c.id })), pagination: { totalItems: convs.length } });
+    const notas = ruta.match(/^\/ccaas\/1\/conversations\/([^/]+)\/notes$/);
+    if (notas && method === "POST") {
+      if (opciones.notaFalla) return { ok: false, status: opciones.notaFalla, data: null, error: String(opciones.notaFalla) };
+      return ok({ id: "nota-1", conversationId: notas[1], content: (body as { content: string }).content });
+    }
     const m = ruta.match(/^\/ccaas\/1\/conversations\/([^/]+)(\/messages)?$/);
     const c = convs.find((x) => x.id === m?.[1]);
     if (!c) return { ok: false, status: 404, data: null, error: "404" };
@@ -118,7 +123,9 @@ describe("verificarYCerrar", () => {
     const convs = [{ id: "c1", status: "WAITING", mensajes: [delCliente()] }];
     const { llamar, llamadas } = simulado(convs);
     const r = await cliente(llamar).verificarYCerrar("c1", sol(false));
-    assert.deepEqual(r, { status: "CLOSED", conversationId: "c1", changed: true });
+    const { cerradoEn, ...resto } = r;
+    assert.ok(cerradoEn instanceof Date);
+    assert.deepEqual(resto, { status: "CLOSED", conversationId: "c1", changed: true });
     assert.equal(convs[0].status, "CLOSED");
     assert.equal(llamadas.filter((l) => l.startsWith("PATCH")).length, 1);
   });
@@ -145,7 +152,9 @@ describe("verificarYCerrar", () => {
       }
       return original(method, path, body);
     }) as Llamar;
-    assert.deepEqual(await cliente(llamarConCierreAjeno).verificarYCerrar("c1", sol(false)), { status: "CLOSED", conversationId: "c1", changed: null });
+    const { cerradoEn, ...resto } = await cliente(llamarConCierreAjeno).verificarYCerrar("c1", sol(false));
+    assert.ok(cerradoEn instanceof Date);
+    assert.deepEqual(resto, { status: "CLOSED", conversationId: "c1", changed: null });
   });
   it("PATCH da 500 y sigue abierta: error reintentable", async () => {
     const { llamar } = simulado([{ id: "c1", status: "OPEN", mensajes: [delCliente()] }], { patchFalla: 500 });
@@ -159,5 +168,60 @@ describe("verificarYCerrar", () => {
     const { llamar, llamadas } = simulado([]);
     await codigo(() => cliente(llamar).verificarYCerrar("../x", sol()), "INVALID_CONVERSATION_ID");
     assert.equal(llamadas.length, 0);
+  });
+});
+
+describe("nota con el instante de cierre", () => {
+  const nota = (registro: unknown[], yaCreada = false) => ({
+    texto: (t: Date) => `Instante de cierre: ${t.toISOString()}`,
+    yaCreada,
+    alTerminar: async (r: unknown) => void registro.push(r),
+  });
+
+  it("cierre real: deja la nota antes del PATCH y devuelve el instante de cierre", async () => {
+    const { llamar, llamadas } = simulado([{ id: "c1", status: "OPEN", mensajes: [delCliente()] }]);
+    const registro: { notaId: string | null; texto: string }[] = [];
+    const r = await cliente(llamar).verificarYCerrar("c1", sol(false), nota(registro));
+    assert.equal(r.status, "CLOSED");
+    assert.ok(r.cerradoEn instanceof Date);
+    assert.equal(registro.length, 1);
+    assert.equal(registro[0].notaId, "nota-1");
+    assert.match(registro[0].texto, /^Instante de cierre: \d{4}-/);
+    const iNota = llamadas.findIndex((l) => l.startsWith("POST /ccaas/1/conversations/c1/notes"));
+    const iPatch = llamadas.findIndex((l) => l.startsWith("PATCH "));
+    assert.ok(iNota >= 0 && iNota < iPatch);
+  });
+
+  it("dry_run no deja nota ni instante de cierre", async () => {
+    const { llamar, llamadas } = simulado([{ id: "c1", status: "OPEN", mensajes: [delCliente()] }]);
+    const registro: unknown[] = [];
+    const r = await cliente(llamar).verificarYCerrar("c1", sol(true), nota(registro));
+    assert.equal(r.status, "PREVIEW");
+    assert.equal(r.cerradoEn, undefined);
+    assert.equal(registro.length, 0);
+    assert.ok(!llamadas.some((l) => l.startsWith("POST ")));
+  });
+
+  it("si la nota falla, cierra igual y avisa el error", async () => {
+    const { llamar } = simulado([{ id: "c1", status: "OPEN", mensajes: [delCliente()] }], { notaFalla: 400 });
+    const registro: { notaId: string | null; error?: string }[] = [];
+    const r = await cliente(llamar).verificarYCerrar("c1", sol(false), nota(registro));
+    assert.equal(r.status, "CLOSED");
+    assert.equal(registro[0].notaId, null);
+    assert.equal(registro[0].error, "INFOBIP_HTTP_ERROR 400");
+  });
+
+  it("en un reintento no repite la nota", async () => {
+    const { llamar, llamadas } = simulado([{ id: "c1", status: "OPEN", mensajes: [delCliente()] }]);
+    const r = await cliente(llamar).verificarYCerrar("c1", sol(false), nota([], true));
+    assert.equal(r.status, "CLOSED");
+    assert.ok(!llamadas.some((l) => l.startsWith("POST ")));
+  });
+
+  it("si ya estaba cerrada no deja nota", async () => {
+    const { llamar, llamadas } = simulado([{ id: "c1", status: "CLOSED", mensajes: [delCliente()] }]);
+    const r = await cliente(llamar).verificarYCerrar("c1", sol(false), nota([]));
+    assert.equal(r.status, "ALREADY_CLOSED");
+    assert.ok(!llamadas.some((l) => l.startsWith("POST ")));
   });
 });
