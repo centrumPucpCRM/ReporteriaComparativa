@@ -33,7 +33,7 @@ export function leadDePayload(payload: Record<string, unknown>, dni: string): Le
   return {
     dni: campoPayload(payload, "dni") || dni,
     nombre: [campoPayload(payload, "FirstName"), campoPayload(payload, "LastName")].filter(Boolean).join(" "),
-    ruc: campoPayload(payload, "ruc", "RUC", "CTRRUC_c"),
+    ruc: campoPayload(payload, "CTRRUC_c", "ruc", "RUC"),
     empresa: campoPayload(payload, "empresa", "razon_social", "CTRCompania_c"),
     correo: campoPayload(payload, "EmailAddress"),
     celular: campoPayload(payload, "MobileNumber"),

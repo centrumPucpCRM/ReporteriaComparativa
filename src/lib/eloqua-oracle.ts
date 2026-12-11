@@ -130,7 +130,7 @@ export const CAMPOS_ELOQUA = {
     { llave: "LastName", obligatorio: false, nota: "Con identidad validada va un espacio (Oracle pide apellido paterno); sin ella, lo que escribió la persona" },
     { llave: "EmailAddress", obligatorio: false, nota: "Se prueba; solo se escribe en el contacto (crear o actualizar) si es válido" },
     { llave: "MobileNumber", obligatorio: false, nota: "Se prueba con un mensaje; solo se escribe en el contacto (crear o actualizar) si es válido" },
-    { llave: "ruc", obligatorio: false, nota: "Solo si el formulario pide RUC: se valida contra la base de RUC y, validado, define la cuenta del contacto (la cuenta con ese RUC en Oracle, o se crea)" },
+    { llave: "CTRRUC_c", obligatorio: false, nota: "RUC de la empresa (antes «ruc», que se sigue aceptando). Solo si el formulario pide RUC: se valida contra la base de RUC y, validado, define la cuenta del contacto (la cuenta con ese RUC en Oracle, o se crea)" },
     { llave: "empresa", obligatorio: false, nota: "Razón social; se usa para buscar el RUC si viene inválido (nombre de llave por confirmar)" },
   ],
   programa: [

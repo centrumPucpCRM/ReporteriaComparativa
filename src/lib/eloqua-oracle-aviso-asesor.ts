@@ -68,6 +68,7 @@ const ETIQUETAS_PAYLOAD: Record<string, string> = {
   MobileNumber: "Celular",
   empresa: "Empresa",
   ruc: "RUC",
+  CTRRUC_c: "RUC",
   ...Object.fromEntries(CAMPOS_CONTACTO_EXTRA.map((c) => [c.llave, c.etiqueta])),
   ...Object.fromEntries(Object.entries(LLAVES_NO_ESCRITAS).map(([k, v]) => [k, v.etiqueta])),
   CTRSalesPrograma_c: "Programa",

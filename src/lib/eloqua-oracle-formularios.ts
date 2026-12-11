@@ -303,7 +303,7 @@ export function payloadDeFormulario(id: FormularioId, valores: Record<string, st
     poner("FirstName", nombres);
     poner("LastName", apellidos);
     poner("EmailAddress", v("correo"));
-    poner("ruc", v("ruc"));
+    poner("CTRRUC_c", v("ruc"));
     poner("empresa", v("empresa"));
     poner("MobileNumber", v("celular") || extra.celularPorDefecto);
   } else {
@@ -343,7 +343,7 @@ export function payloadDeFormulario(id: FormularioId, valores: Record<string, st
     poner("PersonDEO_CTRGradoacademico_c", v("aDGradoAcadEmico1"));
     poner("PersonDEO_CTREspecialidad_c", v("aDEspecialidad1"));
     poner("empresa", v("company"));
-    poner("ruc", v("aDRUCNITdelaEmpresa1"));
+    poner("CTRRUC_c", v("aDRUCNITdelaEmpresa1"));
     poner("PersonDEO_CTRIndustria_c", v("industria1"));
     poner("PersonDEO_CTRTipoDeCargo_c", v("tipodecargo1"));
     poner("JobTitle", v("title"));

@@ -61,12 +61,12 @@ export const enlaceCorreccion = (codigo: string, base = basePublica()) => `${bas
 export type CampoCorreccion = { llave: string; etiqueta: string; valor: string; ayuda: string; modo: "numeric" | "text" };
 
 /** La llave del payload donde está el RUC (la que usó Eloqua) o «ruc» si no vino. */
-const llaveRuc = (p: Record<string, unknown>) => ["ruc", "RUC", "CTRRUC_c"].find((k) => campoPayload(p, k)) ?? "ruc";
+const llaveRuc = (p: Record<string, unknown>) => ["CTRRUC_c", "ruc", "RUC"].find((k) => campoPayload(p, k)) ?? "CTRRUC_c";
 
 /** Solo los campos que fallaron, con lo que la persona escribió la vez anterior. */
 export function camposCorreccion(motivo: MotivoCorreccion, payload: Record<string, unknown>): CampoCorreccion[] {
   if (motivo === "RUC") {
-    return [{ llave: llaveRuc(payload), etiqueta: "RUC de la empresa", valor: campoPayload(payload, "ruc", "RUC", "CTRRUC_c"), ayuda: "11 dígitos, tal como figura en SUNAT", modo: "numeric" }];
+    return [{ llave: llaveRuc(payload), etiqueta: "RUC de la empresa", valor: campoPayload(payload, "CTRRUC_c", "ruc", "RUC"), ayuda: "11 dígitos, tal como figura en SUNAT", modo: "numeric" }];
   }
   return [
     { llave: "dni", etiqueta: "Número de DNI", valor: campoPayload(payload, "dni"), ayuda: "8 dígitos", modo: "numeric" },

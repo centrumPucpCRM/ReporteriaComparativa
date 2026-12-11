@@ -256,7 +256,7 @@ export async function ejecutarFlujoReal(e: EntradaFlujoReal, o: ObservadorFlujo)
           correo: e.correo,
           celular: campoPayload(payloadLead, "MobileNumber") || datos.celular,
           empresa: campoPayload(payloadLead, "empresa", "razon_social", "CTRCompania_c"),
-          ruc: campoPayload(payloadLead, "ruc", "RUC", "CTRRUC_c"),
+          ruc: campoPayload(payloadLead, "CTRRUC_c", "ruc", "RUC"),
           tipoDocumento: campoPayload(payloadLead, "PersonDEO_CTRTipodedocumento_c") || "DNI",
         },
         payload: payloadLead,

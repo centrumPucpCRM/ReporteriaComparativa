@@ -60,6 +60,9 @@ describe("qué se le pide al cliente", () => {
   });
   it("si falló el RUC: solo el RUC, en la llave que usó Eloqua", () => {
     assert.deepEqual(camposCorreccion("RUC", payloadBase()).map((x) => [x.llave, x.valor]), [["ruc", "20999999999"]]);
+    // Llave del contrato desde el 10/12/2026: CTRRUC_c (la corrección se guarda en la misma llave que llegó).
+    const conLlaveNueva = { ...payloadBase(), ruc: undefined, CTRRUC_c: "20111111111" };
+    assert.deepEqual(camposCorreccion("RUC", conLlaveNueva).map((x) => [x.llave, x.valor]), [["CTRRUC_c", "20111111111"]]);
     assert.deepEqual(camposCorreccion("RUC", { CTRRUC_c: "20155945860" }).map((x) => x.llave), ["CTRRUC_c"]);
   });
 });
