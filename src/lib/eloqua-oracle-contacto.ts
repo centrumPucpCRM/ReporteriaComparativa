@@ -22,7 +22,7 @@
  * cada una por separado, y la respuesta de Oracle queda en el evento (`marcas`), sea OK o error: así se ve en cada
  * solicitud si el campo ya existe en Oracle. Nunca detienen el flujo. Ver `MARCAS_VALIDACION`.
  */
-import { normalizarDni } from "@/lib/eloqua-oracle";
+import { campoPayload, normalizarDni } from "@/lib/eloqua-oracle";
 import { CAMPOS_CONTACTO_EXTRA, LLAVES_NO_ESCRITAS, fechaIso, type CampoContactoExtra } from "@/lib/eloqua-oracle-formularios";
 import type { EventoPaso } from "@/lib/identidad/pasos";
 import {
@@ -142,6 +142,18 @@ export function valorDeCampo(campo: CampoContactoExtra, crudo: unknown): unknown
   return t(crudo) || undefined;
 }
 
+/**
+ * El RUC que se guarda en el contacto (PersonDEO_CTRRUC_c), además de definir la cuenta: el validado por la identidad
+ * o, si no se validó (no empieza con 20), el que escribió la persona. Llega en `CTRRUC_c` o `ruc` (Eloqua manda los dos).
+ * Solo 11 dígitos: un campo de Eloqua sin reemplazar ("@{…}@") o un valor a medias no se escribe.
+ */
+export function rucDelContacto(payload: Record<string, unknown>): string {
+  const i = (payload._identidad && typeof payload._identidad === "object" ? payload._identidad : {}) as Record<string, unknown>;
+  const crudo = i.ruc_validado === true && t(i.ruc) ? t(i.ruc) : campoPayload(payload, "CTRRUC_c", "ruc", "RUC", "PersonDEO_CTRRUC_c");
+  const ruc = crudo.replace(/[\s.-]/g, "");
+  return /^\d{11}$/.test(ruc) ? ruc : "";
+}
+
 /** Datos del contacto de una solicitud: el payload de Eloqua y, si pasó, lo que dejó la identidad (`_identidad`). */
 export function datosContactoDeSolicitud(payload: Record<string, unknown>, dni: string, correoValido: boolean | null, telefonoValido: boolean | null): DatosContacto {
   const i = (payload._identidad && typeof payload._identidad === "object" ? payload._identidad : {}) as Record<string, unknown>;
@@ -153,6 +165,9 @@ export function datosContactoDeSolicitud(payload: Record<string, unknown>, dni: 
     if (v !== undefined) extras[c.llave] = v;
   }
   const rucValidado = i.ruc_validado === true && t(i.ruc);
+  const rucContacto = rucDelContacto(payload);
+  delete extras.PersonDEO_CTRRUC_c;
+  if (rucContacto) extras.PersonDEO_CTRRUC_c = rucContacto;
   return {
     dni: normalizarDni(t(i.dni) || dni),
     nombres: validada ? t(i.nombres) : t(payload.FirstName),

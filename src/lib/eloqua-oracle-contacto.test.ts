@@ -13,6 +13,7 @@ import {
   personaNueva,
   planActualizarContacto,
   resumenCampos,
+  rucDelContacto,
   traducirErrorOracle,
   valorDeCampo,
   type Cambio,
@@ -79,6 +80,19 @@ describe("valorDeCampo", () => {
 });
 
 describe("datosContactoDeSolicitud", () => {
+  it("RUC: llega en CTRRUC_c y ruc (Eloqua manda los dos) y se guarda también en el contacto (PersonDEO_CTRRUC_c)", () => {
+    const d = datosContactoDeSolicitud({ ruc: "20155945860 ", CTRRUC_c: "20155945860 " }, "73040421", null, null);
+    assert.equal(d.extras?.PersonDEO_CTRRUC_c, "20155945860");
+    assert.equal(planActualizarContacto(contacto(), d).campos.PersonDEO_CTRRUC_c, "20155945860");
+    // Solo la llave nueva, o solo la anterior: igual.
+    assert.equal(rucDelContacto({ CTRRUC_c: "10730404211" }), "10730404211");
+    assert.equal(rucDelContacto({ ruc: "20155945860" }), "20155945860");
+    // El validado por la identidad manda; un campo de Eloqua sin reemplazar o incompleto no se escribe.
+    assert.equal(rucDelContacto({ CTRRUC_c: "20 155 945 860", _identidad: { ruc: "20155945860", ruc_validado: true } }), "20155945860");
+    assert.equal(rucDelContacto({ ruc: "@{C_AD_RUC_NIT}@", CTRRUC_c: "@{C_AD_RUC_NIT}@" }), "");
+    assert.equal(rucDelContacto({ CTRRUC_c: "2015594" }), "");
+    assert.equal(datosContactoDeSolicitud({ PersonDEO_CTRRUC_c: "basura" }, "73040421", null, null).extras?.PersonDEO_CTRRUC_c, undefined);
+  });
   it("identidad de la API de RENIEC: nombres y apellidos separados, cada uno en su campo", () => {
     const p = { _identidad: { dni: "73040421", nombres: "André", apellido_paterno: "Zambrano", apellido_materno: "Cueva", dni_validado: true, nombre_validado: true } };
     const d = datosContactoDeSolicitud(p, "73040421", true, true);
