@@ -360,8 +360,7 @@ export async function controlEventoContacto(partyNumber: string): Promise<boolea
 }
 
 /**
- * Marca el control de evento del contacto. El llamador no debe invocarla si ya está en true: Oracle
- * responde 500 al mandar un campo con el valor que ya tiene. Si la bandera del trigger
+ * Marca el control de evento del contacto (si ya está en true, el llamador no la invoca: no hace falta). Si la bandera del trigger
  * ELOQUA_AntesDeActualizarContacto está activa se apaga aquí mismo, o el trigger crearía los leads otra vez.
  */
 export async function activarControlEvento(partyNumber: string): Promise<void> {
@@ -385,7 +384,7 @@ export async function crearActividadOracle(campos: Record<string, unknown>): Pro
 
 /** Actualiza un lead por su LeadId (leads/{LeadId}; con el LeadNumber Oracle responde 404). */
 export async function actualizarLeadOracle(leadId: string, campos: Record<string, unknown>): Promise<void> {
-  // Sin `fields=`: en un PATCH a /leads Oracle responde 500 si la URL lo trae (probado el 10/12/2026 con el lead 2501326).
+  // Ningún PATCH lleva `fields=`: con él Oracle responde 500 sin texto en /leads y /contacts (probado el 10/12/2026).
   await oracleFetch(`/leads/${encodeURIComponent(leadId)}?onlyData=true`, { method: "PATCH", body: JSON.stringify(campos) });
 }
 
@@ -455,7 +454,7 @@ export async function crearContactoOracle(campos: Record<string, unknown>): Prom
 }
 
 export async function actualizarContactoOracle(partyNumber: string, campos: Record<string, unknown>): Promise<void> {
-  await oracleFetch(`/contacts/${encodeURIComponent(partyNumber)}?onlyData=true&fields=PartyNumber`, { method: "PATCH", body: JSON.stringify(campos) });
+  await oracleFetch(`/contacts/${encodeURIComponent(partyNumber)}?onlyData=true`, { method: "PATCH", body: JSON.stringify(campos) });
 }
 
 // ─── Unificar duplicados (Eloqua → Oracle: Unificar duplicados) ──────────────
@@ -501,7 +500,7 @@ export async function oportunidadesDeContacto(partyId: string): Promise<{ numero
  * ingreso (TargetPartyId, CustomerRegistryId y SalesAccountId), probado el 08/11/2026.
  */
 export async function moverOportunidadAContacto(optyNumber: string, partyId: string): Promise<void> {
-  await oracleFetch(`/opportunities/${encodeURIComponent(optyNumber)}?onlyData=true&fields=OptyNumber,TargetPartyId`, { method: "PATCH", body: JSON.stringify({ TargetPartyId: Number(partyId) }) });
+  await oracleFetch(`/opportunities/${encodeURIComponent(optyNumber)}?onlyData=true`, { method: "PATCH", body: JSON.stringify({ TargetPartyId: Number(partyId) }) });
 }
 
 /** Pasa el lead a otro contacto (CustomerId), también si está convertido. AccountPartyNumber lo recalcula Oracle. */
@@ -511,7 +510,7 @@ export async function moverLeadAContacto(leadId: string, partyId: string): Promi
 
 /** Pasa la actividad a otro contacto (AccountId). Su LeadId no cambia. */
 export async function moverActividadAContacto(activityNumber: string, partyId: string): Promise<void> {
-  await oracleFetch(`/activities/${encodeURIComponent(activityNumber)}?onlyData=true&fields=ActivityNumber,AccountId`, { method: "PATCH", body: JSON.stringify({ AccountId: Number(partyId) }) });
+  await oracleFetch(`/activities/${encodeURIComponent(activityNumber)}?onlyData=true`, { method: "PATCH", body: JSON.stringify({ AccountId: Number(partyId) }) });
 }
 
 /** Elimina el contacto. Oracle lo rechaza si aún tiene datos que dependen de él. */
