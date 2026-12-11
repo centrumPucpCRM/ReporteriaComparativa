@@ -273,6 +273,9 @@ export async function ejecutarFlujoReal(e: EntradaFlujoReal, o: ObservadorFlujo)
 /** Fuera de Prod, el aviso al asesor va siempre aquí (no al asesor real). */
 export const CORREO_AVISO_PRUEBA = () => process.env.CORREO_AVISO_PRUEBA?.trim() || "andre.zambrano@pucp.edu.pe";
 
+/** En Prod, el aviso al asesor va con copia (CC) a este correo; `CORREO_AVISO_COPIA` lo cambia (varios separados por coma). */
+export const CORREO_AVISO_COPIA = () => process.env.CORREO_AVISO_COPIA?.trim() || "andre.zambrano@pucp.edu.pe";
+
 /**
  * NOTIFICAR_CORREO: correo al asesor del lead (el de la regla de ventas si se creó; el dueño en Oracle si ya existía).
  * En Prod va al asesor (sin su correo queda OMITIDO); fuera de Prod, siempre a `CORREO_AVISO_PRUEBA`, con el asesor
@@ -324,7 +327,9 @@ async function avisarAsesor(a: {
   });
   // Fuera de Prod el asunto dice a quién le habría llegado, para revisar la asignación sin escribirle al asesor.
   const asunto = prueba ? `[PRUEBA · para ${nombre || "asesor sin nombre"} <${correoAsesorReal || "sin correo"}>] ${m.asunto}` : m.asunto;
-  const envio = await enviarCorreoSmtp({ para: correo, asunto, texto: m.texto, html: m.html });
+  // En Prod va con copia (en Test el correo de prueba ya es el destinatario).
+  const copia = prueba ? "" : CORREO_AVISO_COPIA();
+  const envio = await enviarCorreoSmtp({ para: correo, copia, asunto, texto: m.texto, html: m.html });
   return {
     paso,
     resultado: envio.ok ? "OK" : "ERROR",
@@ -333,6 +338,7 @@ async function avisarAsesor(a: {
       ...base,
       asesor: nombre || null,
       enviado_a: correo,
+      ...(copia ? { copia } : {}),
       ...(prueba ? { prueba: `Fuera de Prod: va al correo de prueba, no al asesor (${correoAsesorReal || "sin correo"})`, asesor_correo: correoAsesorReal || null } : {}),
       correo_de: a.lead.correoRegla ? "regla de ventas" : "Oracle (dueño del lead)",
       contactabilidad: contactabilidad ?? "no se pudo leer el historial en Oracle",

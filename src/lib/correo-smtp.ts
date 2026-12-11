@@ -8,7 +8,7 @@ export const smtpListo = () => !!(env("CORREO_SMTP_HOST") && env("CORREO_SMTP_US
 
 export type EnvioCorreo = { ok: true; messageId: string; remitente: string } | { ok: false; motivo: string; remitente: string; error?: Record<string, unknown> };
 
-export async function enviarCorreoSmtp(m: { para: string; asunto: string; texto: string; html?: string; cabeceras?: Record<string, string> }): Promise<EnvioCorreo> {
+export async function enviarCorreoSmtp(m: { para: string; copia?: string; asunto: string; texto: string; html?: string; cabeceras?: Record<string, string> }): Promise<EnvioCorreo> {
   const usuario = env("CORREO_SMTP_USUARIO");
   const remitente = env("CORREO_REMITENTE") || usuario;
   if (!smtpListo()) return { ok: false, remitente, motivo: "Falta configurar CORREO_SMTP_* en el servidor" };
@@ -25,6 +25,7 @@ export async function enviarCorreoSmtp(m: { para: string; asunto: string; texto:
     const info = await transporte.sendMail({
       from: { name: env("CORREO_REMITENTE_NOMBRE") || remitente, address: remitente },
       to: m.para,
+      ...(m.copia ? { cc: m.copia } : {}),
       subject: m.asunto,
       text: m.texto,
       ...(m.html ? { html: m.html } : {}),
