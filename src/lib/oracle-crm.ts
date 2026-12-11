@@ -385,7 +385,8 @@ export async function crearActividadOracle(campos: Record<string, unknown>): Pro
 
 /** Actualiza un lead por su LeadId (leads/{LeadId}; con el LeadNumber Oracle responde 404). */
 export async function actualizarLeadOracle(leadId: string, campos: Record<string, unknown>): Promise<void> {
-  await oracleFetch(`/leads/${encodeURIComponent(leadId)}?onlyData=true&fields=LeadId`, { method: "PATCH", body: JSON.stringify(campos) });
+  // Sin `fields=`: en un PATCH a /leads Oracle responde 500 si la URL lo trae (probado el 10/12/2026 con el lead 2501326).
+  await oracleFetch(`/leads/${encodeURIComponent(leadId)}?onlyData=true`, { method: "PATCH", body: JSON.stringify(campos) });
 }
 
 // ─── Contacto (Eloqua → Oracle: Crear contacto · Actualizar contacto) ────────
@@ -505,7 +506,7 @@ export async function moverOportunidadAContacto(optyNumber: string, partyId: str
 
 /** Pasa el lead a otro contacto (CustomerId), también si está convertido. AccountPartyNumber lo recalcula Oracle. */
 export async function moverLeadAContacto(leadId: string, partyId: string): Promise<void> {
-  await oracleFetch(`/leads/${encodeURIComponent(leadId)}?onlyData=true&fields=LeadId,CustomerId`, { method: "PATCH", body: JSON.stringify({ CustomerId: Number(partyId) }) });
+  await oracleFetch(`/leads/${encodeURIComponent(leadId)}?onlyData=true`, { method: "PATCH", body: JSON.stringify({ CustomerId: Number(partyId) }) });
 }
 
 /** Pasa la actividad a otro contacto (AccountId). Su LeadId no cambia. */
