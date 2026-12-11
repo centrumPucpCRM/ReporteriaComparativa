@@ -93,6 +93,14 @@ describe("datosContactoDeSolicitud", () => {
     assert.equal(rucDelContacto({ CTRRUC_c: "2015594" }), "");
     assert.equal(datosContactoDeSolicitud({ PersonDEO_CTRRUC_c: "basura" }, "73040421", null, null).extras?.PersonDEO_CTRRUC_c, undefined);
   });
+  it("al crear, el tipo queda fijo en Cliente potencial (ZCA_PROSPECT); al actualizar no se toca", () => {
+    const d = datosContactoDeSolicitud({}, "73040421", null, null);
+    assert.equal(planActualizarContacto(contacto({}, { Type: null }), d, { creando: true }).campos.Type, "ZCA_PROSPECT");
+    const yaPuesto = planActualizarContacto(contacto({}, { Type: "ZCA_PROSPECT" }), d, { creando: true });
+    assert.equal(yaPuesto.campos.Type, undefined);
+    assert.ok(yaPuesto.filas.some((f) => f.etiqueta === "Tipo" && f.resultado === "sin cambio"));
+    assert.equal(planActualizarContacto(contacto({}, { Type: "ZCA_CUSTOMER" }), d).campos.Type, undefined);
+  });
   it("identidad de la API de RENIEC: nombres y apellidos separados, cada uno en su campo", () => {
     const p = { _identidad: { dni: "73040421", nombres: "André", apellido_paterno: "Zambrano", apellido_materno: "Cueva", dni_validado: true, nombre_validado: true } };
     const d = datosContactoDeSolicitud(p, "73040421", true, true);

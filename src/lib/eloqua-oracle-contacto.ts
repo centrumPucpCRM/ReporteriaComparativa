@@ -97,6 +97,8 @@ async function escribirMarcas(partyNumber: string, d: DatosContacto): Promise<Re
 export const FECHA_NACIMIENTO_POR_DEFECTO = "2000-01-01";
 /** Datos que en Oracle viven en la dirección principal del contacto: sin dirección no se pueden escribir sueltos. */
 const CAMPOS_DE_DIRECCION = ["Country", "Province", "City", "AddressLine1"];
+/** Tipo de todo contacto que crea el servicio (pedido del usuario, 10/12/2026): «Cliente potencial». Al actualizar no se toca. */
+export const TIPO_CONTACTO_NUEVO = "ZCA_PROSPECT";
 
 export interface DatosContacto {
   dni: string;
@@ -345,6 +347,12 @@ export function planActualizarContacto(c: ContactoDetalle, d: DatosContacto, o: 
     }
     if (mismoValor(valor, actual(campo.llave))) sinCambio(campo.etiqueta, mostrarValor(valor));
     else cambios.push({ campos: { [campo.llave]: valor }, etiqueta: campo.etiqueta, mostrar: mostrarValor(valor) });
+  }
+
+  // Tipo: al crear, siempre Cliente potencial (Oracle ya lo pone por defecto; se deja fijo por si cambia).
+  if (o.creando) {
+    if (actual("Type") === TIPO_CONTACTO_NUEVO) sinCambio("Tipo", "Cliente potencial");
+    else cambios.push({ campos: { Type: TIPO_CONTACTO_NUEVO }, etiqueta: "Tipo", mostrar: "Cliente potencial" });
   }
 
   // Cuenta del RUC.
@@ -612,6 +620,7 @@ export function camposCrearContacto(d: DatosContacto): Record<string, unknown> {
   return {
     "1_persona_por_SOAP_createPerson": personaNueva(d),
     "2_luego_por_REST_PATCH": {
+      Type: TIPO_CONTACTO_NUEVO,
       ...(d.correoValido === true && d.correo.trim() ? { EmailAddress: d.correo.trim() } : {}),
       ...(celular ? camposCelular(celular) : {}),
       ...Object.fromEntries(Object.entries(d.extras ?? {}).filter(([k]) => k !== "DateOfBirth" && k !== "PersonDEO_CTRTipodedocumento_c")),
