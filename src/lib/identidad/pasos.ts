@@ -23,7 +23,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { campoPayload, normalizarDni, variantesDni, type PasoId, type ResultadoEvento } from "@/lib/eloqua-oracle";
 import { contactosPorDocumento, programasPorCodigo, type ContactoOracle } from "@/lib/oracle-crm";
 import { probarCorreo, probarTelefono } from "./contacto";
-import { buscarDniExterno } from "./externa";
+import { apiReniecConfigurada, buscarDniExterno, type FichaExterna } from "./externa";
 import { buscarDni, buscarPersonasPorNombre, buscarRuc, type Candidato } from "./padron";
 import {
   LARGO_PALABRA_EXIGIDA,
@@ -32,7 +32,7 @@ import {
   compararNombre,
   dividirNombre,
   dniValido,
-  nombreParaGuardar,
+  partidoParaGuardar,
   pasaNombre,
   reglaNombre,
   rucValido,
@@ -251,6 +251,23 @@ export function umbralDni(configurado?: number | null): { valor: number; porDefe
 }
 
 /** VALIDAR_DNI: padrón de SUNAT y, si no está, la fuente externa; el nombre tiene que coincidir ≥80%. */
+interface OficialDni {
+  /** PATERNO MATERNO NOMBRES (para comparar con lo que escribió la persona). */
+  nombre: string;
+  partido: NombrePartido;
+  /** true = la fuente trae nombres y apellidos separados (API de RENIEC, eldni.com): se guardan separados. */
+  separado: boolean;
+  fuente: string;
+  estado_sunat?: string | null;
+}
+
+const oficialDeFicha = (f: FichaExterna): OficialDni => ({
+  nombre: f.nombre,
+  partido: { apellidoPaterno: f.apellidoPaterno, apellidoMaterno: f.apellidoMaterno, nombres: f.nombres },
+  separado: !!f.nombres.trim() && !!f.apellidoPaterno.trim(),
+  fuente: f.fuente,
+});
+
 export function pasoValidarDni(eventos: EventoPaso[], documento: string, nombreLead: string) {
   return correr(eventos, "VALIDAR_DNI", async () => {
     if (!documento.replace(/\D/g, "")) {
@@ -260,27 +277,40 @@ export function pasoValidarDni(eventos: EventoPaso[], documento: string, nombreL
     if (!dni) {
       return { detalle: { documento, valido: false, motivo: "No es un DNI peruano (8 dígitos)" }, valor: null };
     }
-    let oficial: { nombre: string; partido: NombrePartido; fuente: string; estado_sunat?: string | null } | null = null;
-    const ficha = await buscarDni(dni);
+    // Fuente principal: la API de RENIEC (Decolecta), que trae nombres y apellidos separados (pedido del usuario,
+    // 10/12/2026). El padrón de SUNAT queda de respaldo (la API no respondió o no tiene el DNI); sin la API
+    // configurada, el orden de antes: padrón y luego eldni.com.
+    let oficial = null as OficialDni | null; // con "as": se asigna dentro de consultarExterna
     let externa: Record<string, unknown> | undefined;
-    if (ficha) {
-      oficial = { nombre: ficha.nombre, partido: dividirNombre(ficha.nombre), fuente: "Padrón SUNAT", estado_sunat: ficha.estado };
-    } else {
+    let errorExterno = "";
+    const consultarExterna = async () => {
       const r = await buscarDniExterno(dni);
       if ("error" in r) {
-        // Sin fuente no se puede concluir que el DNI no exista: es un fallo técnico, se reintenta.
-        throw new Error(`El DNI ${dni} no está en el padrón de SUNAT y la consulta externa falló: ${r.error}`);
+        errorExterno = r.error;
+        externa = { error: r.error };
+        return;
       }
       externa = { fuente: r.encontrado ? r.ficha.fuente : r.fuente, desde_cache: r.desdeCache };
-      if (r.encontrado) {
-        const f = r.ficha;
+      if (r.encontrado) oficial = oficialDeFicha(r.ficha);
+    };
+    const usarApi = apiReniecConfigurada();
+    if (usarApi) await consultarExterna();
+    if (!oficial) {
+      const ficha = await buscarDni(dni);
+      if (ficha) {
         oficial = {
-          nombre: f.nombre,
-          partido: { apellidoPaterno: f.apellidoPaterno, apellidoMaterno: f.apellidoMaterno, nombres: f.nombres },
-          fuente: f.fuente,
+          nombre: ficha.nombre,
+          partido: dividirNombre(ficha.nombre),
+          separado: false,
+          fuente: errorExterno ? "Padrón SUNAT (la API de RENIEC no respondió)" : "Padrón SUNAT",
+          estado_sunat: ficha.estado,
         };
+      } else if (!usarApi) {
+        await consultarExterna();
       }
     }
+    // Sin fuente no se puede concluir que el DNI no exista: es un fallo técnico, se reintenta.
+    if (!oficial && errorExterno) throw new Error(`El DNI ${dni} no se pudo consultar (${errorExterno}) y no está en el padrón de SUNAT`);
     if (!oficial) {
       return {
         detalle: { dni, valido: false, dni_existe: false, motivo: `El DNI ${dni} no existe en el servicio de identidad`, consulta_externa: externa },
@@ -413,8 +443,17 @@ export function pasoConfirmarDni(eventos: EventoPaso[], candidatos: Candidato[],
   });
 }
 
-/** Lo que se escribe en el contacto: todo el nombre en `nombres` y los apellidos vacíos. */
-const partidoParaGuardar = (oficial: string, escrito: string): NombrePartido => ({ nombres: nombreParaGuardar(oficial, escrito), apellidoPaterno: "", apellidoMaterno: "" });
+/**
+ * Nombre separado del DNI que se eligió buscando por nombre (el padrón solo trae el nombre junto): se pregunta a la
+ * API de RENIEC. Si no responde o no lo tiene, null y se guarda junto, como antes.
+ */
+async function separadoDeApi(dni: string): Promise<NombrePartido | null> {
+  if (!apiReniecConfigurada()) return null;
+  const r = await buscarDniExterno(dni).catch(() => null);
+  if (!r || "error" in r || !r.encontrado) return null;
+  const o = oficialDeFicha(r.ficha);
+  return o.separado ? o.partido : null;
+}
 
 /** `umbral` = el configurado para CONFIRMAR_DNI_ORACLE (null = 80%). */
 export async function validarDni(lead: LeadIdentidad, umbral?: number | null): Promise<{ eventos: EventoPaso[]; salida: SalidaDni }> {
@@ -425,7 +464,10 @@ export async function validarDni(lead: LeadIdentidad, umbral?: number | null): P
   if (!v.ok) return { eventos, salida: { estado: "ERROR", paso: "VALIDAR_DNI", motivo: v.motivo } };
   if (v.valor) {
     const o = v.valor;
-    return { eventos, salida: { estado: "VALIDADO", dni: o.dni, nombreOficial: o.nombre, partido: partidoParaGuardar(o.nombre, nombreLead), coincidencia: o.coincidencia, fuente: o.fuente } };
+    return {
+      eventos,
+      salida: { estado: "VALIDADO", dni: o.dni, nombreOficial: o.nombre, partido: partidoParaGuardar(o.nombre, nombreLead, o.separado ? o.partido : null), coincidencia: o.coincidencia, fuente: o.fuente },
+    };
   }
 
   const ext = pasoDocumentoExtranjero(eventos, lead.dni);
@@ -438,13 +480,14 @@ export async function validarDni(lead: LeadIdentidad, umbral?: number | null): P
   if (!c.ok) return { eventos, salida: { estado: "ERROR", paso: "CONFIRMAR_DNI_ORACLE", motivo: c.motivo } };
   if (c.valor) {
     const x = c.valor.cand;
+    const separado = await separadoDeApi(x.documento);
     return {
       eventos,
       salida: {
         estado: "CORREGIDO",
         dni: x.documento,
         nombreOficial: x.nombre,
-        partido: partidoParaGuardar(x.nombre, nombreLead),
+        partido: partidoParaGuardar(x.nombre, nombreLead, separado),
         coincidencia: x.similitud,
         fuente: "Padrón SUNAT (búsqueda por nombre)",
         umbral: umbralDni(umbral).valor,

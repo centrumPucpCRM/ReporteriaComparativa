@@ -626,6 +626,14 @@ export function campoPayload(payload: Record<string, unknown>, ...llaves: string
   return "";
 }
 
+/**
+ * Tipo de acción de la solicitud: `CTRTipoDeAccion_c` si viene; si no, `TR_VENTAS` cuando trae el asesor de un link
+ * personalizado (`CTREloquaRDV_c`). Así el webhook de Eloqua manda siempre el mismo JSON, con o sin link (03/12/2026).
+ */
+export function tipoAccionDePayload(payload: Record<string, unknown>): string {
+  return campoPayload(payload, "CTRTipoDeAccion_c") || (campoPayload(payload, "CTREloquaRDV_c") ? "TR_VENTAS" : "");
+}
+
 export function formatoFecha(iso: string | null | undefined): string {
   if (!iso) return "—";
   return new Date(iso).toLocaleString("es-PE", {

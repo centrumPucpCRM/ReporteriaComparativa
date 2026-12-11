@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ETAPAS, PASOS, etapaDe, infoFicha, resumenEvento } from "./eloqua-oracle";
+import { ETAPAS, PASOS, etapaDe, infoFicha, resumenEvento, tipoAccionDePayload } from "./eloqua-oracle";
 
 describe("ETAPAS: la vista principal del lienzo", () => {
   it("son 5", () => assert.equal(ETAPAS.length, 5));
@@ -31,5 +31,14 @@ describe("tarjeta de la ficha en el lienzo", () => {
     assert.equal(infoFicha({ ...base, correo: " a@b.pe " }).correo, "a@b.pe");
     assert.equal(infoFicha({ ...base, payload: { EmailAddress: "c@d.pe" } }).correo, "c@d.pe");
     assert.equal(infoFicha(base).nombre, "Sin nombre");
+  });
+});
+
+describe("tipoAccionDePayload: un solo JSON con y sin link de asesor", () => {
+  it("usa CTRTipoDeAccion_c si viene; si no, TR_VENTAS cuando trae asesor del link", () => {
+    assert.equal(tipoAccionDePayload({ CTRTipoDeAccion_c: "TR_MARKETING", CTREloquaRDV_c: "300000026979342" }), "TR_MARKETING");
+    assert.equal(tipoAccionDePayload({ CTRTipoDeAccion_c: "", CTREloquaRDV_c: "300000026979342" }), "TR_VENTAS");
+    assert.equal(tipoAccionDePayload({ CTREloquaRDV_c: "  " }), "");
+    assert.equal(tipoAccionDePayload({}), "");
   });
 });

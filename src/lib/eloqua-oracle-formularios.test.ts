@@ -71,7 +71,7 @@ describe("payloadDeFormulario: las 5 pestañas", () => {
     assert.equal(p.DateOfBirth, "2000-02-24");
     assert.equal(p.Province, "Lima");
     assert.equal(p.City, "San Miguel");
-    assert.equal(p.Address1, "Av. Universitaria 1801");
+    assert.equal(p.AddressLine1, "Av. Universitaria 1801");
     assert.equal(p.ruc, "20155945860");
     assert.equal(p.empresa, "PONTIFICIA UNIVERSIDAD CATOLICA DEL PERU");
     assert.equal(p.PersonDEO_CTRAniosdeexperiencia_c, 3);
@@ -98,7 +98,7 @@ describe("payloadDeFormulario: las 5 pestañas", () => {
 
   it("toda llave de contacto que arma un formulario está en el contrato (CAMPOS_CONTACTO_EXTRA)", () => {
     const fuera = new Set<string>();
-    const base = new Set(["dni", "FirstName", "LastName", "EmailAddress", "MobileNumber", "ruc", "empresa", "CTRSalesPrograma_c", "CTREloquaTipoDeFormulario_c", "CTRObservacion_c", "CTRTipoDeAccion_c", "CTREloquaRDV_c", "_formulario", "PersonDEO_CTRApellidoMaterno_c", "Address1", "CTRMonedaSalario", "CTRCanalDeAtencion"]);
+    const base = new Set(["dni", "FirstName", "LastName", "EmailAddress", "MobileNumber", "ruc", "empresa", "CTRSalesPrograma_c", "CTREloquaTipoDeFormulario_c", "CTRObservacion_c", "CTRTipoDeAccion_c", "CTREloquaRDV_c", "_formulario", "PersonDEO_CTRApellidoMaterno_c", "CTRMonedaSalario", "CTRCanalDeAtencion"]);
     for (const id of ORDEN_FORMULARIOS) for (const k of Object.keys(payloadDeFormulario(id, FORMULARIOS[id].prueba, EXTRA))) if (!LLAVES_CONTACTO.has(k) && !base.has(k)) fuera.add(k);
     assert.deepEqual([...fuera], []);
   });

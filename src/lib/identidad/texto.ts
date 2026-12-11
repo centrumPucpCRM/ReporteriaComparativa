@@ -379,6 +379,22 @@ export function nombreParaGuardar(oficial: string, escrito: string): string {
 }
 
 /**
+ * Lo que se escribe en el contacto. Con la fuente separada (API de RENIEC): nombres, apellido paterno y materno
+ * cada uno en su campo, con el formato de `nombreParaGuardar`. Sin ella (padrón de SUNAT, que trae el nombre junto):
+ * todo el nombre en `nombres` y los apellidos vacíos, porque separar los apellidos del padrón no es confiable.
+ */
+export function partidoParaGuardar(oficial: string, escrito: string, separado?: NombrePartido | null): NombrePartido {
+  if (separado && separado.nombres.trim() && separado.apellidoPaterno.trim()) {
+    return {
+      nombres: nombreParaGuardar(separado.nombres, escrito),
+      apellidoPaterno: nombreParaGuardar(separado.apellidoPaterno, escrito),
+      apellidoMaterno: nombreParaGuardar(separado.apellidoMaterno, escrito),
+    };
+  }
+  return { nombres: nombreParaGuardar(oficial, escrito), apellidoPaterno: "", apellidoMaterno: "" };
+}
+
+/**
  * Separa "PATERNO MATERNO NOMBRES" (formato del padrón de SUNAT) en sus tres partes, absorbiendo
  * las partículas de los apellidos compuestos ("NIÑO DE GUZMAN", "DE LA CRUZ"). Es una heurística:
  * cuando la fuente ya trae los campos separados (eldni, API RENIEC) se usan esos.

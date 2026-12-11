@@ -1,5 +1,6 @@
 /**
- * Respaldo para los DNIs que el padrón de SUNAT no tiene (gente que nunca sacó RUC). Server-only.
+ * Fuente principal del DNI cuando la API de RENIEC está configurada (trae nombres y apellidos separados); sin ella,
+ * respaldo para los DNIs que el padrón de SUNAT no tiene (gente que nunca sacó RUC). Server-only.
  *
  * Orden: 1) cache en Storage (`identidad/cache/dni/<dni>.json`) · 2) API de RENIEC si está
  * configurada · 3) eldni.com. Lo que responde 2 o 3 se guarda en 1, así un DNI se consulta afuera

@@ -79,7 +79,14 @@ describe("valorDeCampo", () => {
 });
 
 describe("datosContactoDeSolicitud", () => {
-  it("con identidad validada: todo el nombre en Nombres y un espacio en Apellido paterno", () => {
+  it("identidad de la API de RENIEC: nombres y apellidos separados, cada uno en su campo", () => {
+    const p = { _identidad: { dni: "73040421", nombres: "André", apellido_paterno: "Zambrano", apellido_materno: "Cueva", dni_validado: true, nombre_validado: true } };
+    const d = datosContactoDeSolicitud(p, "73040421", true, true);
+    assert.deepEqual([d.nombres, d.apellidoPaterno, d.apellidoMaterno], ["André", "Zambrano", "Cueva"]);
+    const persona = personaNueva(d);
+    assert.deepEqual([persona.nombres, persona.apellidoPaterno, persona.apellidoMaterno], ["André", "Zambrano", "Cueva"]);
+  });
+  it("con identidad del padrón (nombre junto): todo el nombre en Nombres y un espacio en Apellido paterno", () => {
     const p = { ...payloadDeFormulario("MASINFO_EE", FORMULARIOS.MASINFO_EE.prueba, EXTRA), _identidad: { dni: "73040421", nombres: "Zambrano Cueva André", dni_validado: true, nombre_validado: true } };
     const d = datosContactoDeSolicitud(p, "73040421", true, true);
     assert.equal(d.nombres, "Zambrano Cueva André");
@@ -179,9 +186,20 @@ describe("planActualizarContacto", () => {
     const p = planActualizarContacto(contacto({}, { Country: "PE" }), datos({ extras: { Country: "CL" } }));
     assert.equal(p.campos.Country, "CL");
   });
-  it("lo que llega sin campo en Oracle (dirección, moneda, canal) queda anotado", () => {
-    const p = planActualizarContacto(contacto(), datos({ noEscritas: ["Address1", "CTRMonedaSalario"] }));
+  it("lo que llega sin campo en Oracle (moneda, canal) queda anotado", () => {
+    const p = planActualizarContacto(contacto(), datos({ noEscritas: ["CTRMonedaSalario", "CTRCanalDeAtencion"] }));
     assert.equal(p.filas.filter((f) => f.resultado === "no enviado").length, 2);
+  });
+  it("dirección: Address1 (llave anterior) o AddressLine1 van a AddressLine1, solo si el contacto tiene dirección", () => {
+    for (const llave of ["Address1", "AddressLine1"]) {
+      const d = datosContactoDeSolicitud({ [llave]: " Av. Universitaria 1801 " }, "73040421", null, null);
+      assert.equal(d.extras?.AddressLine1, "Av. Universitaria 1801");
+      assert.deepEqual(d.noEscritas, []);
+      assert.equal(planActualizarContacto(contacto({}, { Country: "PE" }), d).campos.AddressLine1, "Av. Universitaria 1801");
+      const sin = planActualizarContacto(contacto(), d);
+      assert.equal(sin.campos.AddressLine1, undefined);
+      assert.match(sin.filas.find((f) => f.etiqueta === "Dirección")?.motivo ?? "", /no tiene dirección/);
+    }
   });
 });
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { compararNombre, pasaNombre, reglaNombre, veredictoNombre } from "./texto";
+import { compararNombre, pasaNombre, partidoParaGuardar, reglaNombre, veredictoNombre } from "./texto";
 
 const pct = (x: number) => Math.round(x * 100);
 
@@ -33,4 +33,19 @@ describe("regla de nombres (variante E)", () => {
     assert.equal(veredictoNombre({ puntaje: 0.85, peorPalabra: 0.9 }, 0.9), "no: total 85% < 90%");
   });
   it("la regla en palabras usa el umbral", () => assert.match(reglaNombre(0.85), /total ≥ 85%/));
+});
+
+describe("partidoParaGuardar", () => {
+  it("con la API de RENIEC: nombres y apellidos separados, con mayúscula inicial y las tildes que escribió la persona", () => {
+    const separado = { nombres: "ANDRE", apellidoPaterno: "ZAMBRANO", apellidoMaterno: "CUEVA" };
+    assert.deepEqual(partidoParaGuardar("ZAMBRANO CUEVA ANDRE", "André Zambrano Cueva", separado), { nombres: "André", apellidoPaterno: "Zambrano", apellidoMaterno: "Cueva" });
+  });
+  it("apellido compuesto y un solo apellido: tal como los separa RENIEC", () => {
+    const p = partidoParaGuardar("DE LA CRUZ ROSA MARIA", "Rosa Maria De la Cruz", { nombres: "ROSA MARIA", apellidoPaterno: "DE LA CRUZ", apellidoMaterno: "" });
+    assert.deepEqual(p, { nombres: "Rosa Maria", apellidoPaterno: "De la Cruz", apellidoMaterno: "" });
+  });
+  it("con el padrón (nombre junto) o sin apellido: todo en nombres, como antes", () => {
+    assert.deepEqual(partidoParaGuardar("ZAMBRANO CUEVA ANDRE", "Andre Zambrano"), { nombres: "Zambrano Cueva Andre", apellidoPaterno: "", apellidoMaterno: "" });
+    assert.deepEqual(partidoParaGuardar("ZAMBRANO CUEVA ANDRE", "Andre", { nombres: "ANDRE", apellidoPaterno: "", apellidoMaterno: "" }).apellidoPaterno, "");
+  });
 });

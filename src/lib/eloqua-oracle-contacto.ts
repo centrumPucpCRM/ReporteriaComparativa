@@ -96,7 +96,7 @@ async function escribirMarcas(partyNumber: string, d: DatosContacto): Promise<Re
 /** Fecha de nacimiento cuando el formulario no la trae (acuerdo: no hay otra). */
 export const FECHA_NACIMIENTO_POR_DEFECTO = "2000-01-01";
 /** Datos que en Oracle viven en la dirección principal del contacto: sin dirección no se pueden escribir sueltos. */
-const CAMPOS_DE_DIRECCION = ["Country", "Province", "City"];
+const CAMPOS_DE_DIRECCION = ["Country", "Province", "City", "AddressLine1"];
 
 export interface DatosContacto {
   dni: string;
@@ -115,7 +115,7 @@ export interface DatosContacto {
   fechaNacimiento?: string;
   /** Campos de formulario (atributo de Oracle → valor ya normalizado), solo los que vinieron con valor. */
   extras?: Record<string, unknown>;
-  /** Llaves que llegaron pero no se escriben en el contacto (dirección, moneda, canal). */
+  /** Llaves que llegaron pero no se escriben en el contacto (moneda, canal: Oracle no tiene campo). */
   noEscritas?: string[];
   /** RUC validado por la identidad (para la cuenta) y su razón social oficial. */
   ruc?: string;
@@ -146,18 +146,20 @@ export function valorDeCampo(campo: CampoContactoExtra, crudo: unknown): unknown
 export function datosContactoDeSolicitud(payload: Record<string, unknown>, dni: string, correoValido: boolean | null, telefonoValido: boolean | null): DatosContacto {
   const i = (payload._identidad && typeof payload._identidad === "object" ? payload._identidad : {}) as Record<string, unknown>;
   const validada = i.dni_validado === true && i.nombre_validado === true;
+  const separado = t(i.apellido_paterno) !== "";
   const extras: Record<string, unknown> = {};
   for (const c of CAMPOS_CONTACTO_EXTRA) {
-    const v = valorDeCampo(c, payload[c.llave]);
+    const v = valorDeCampo(c, payload[c.llave] ?? (c.alias ? payload[c.alias] : undefined));
     if (v !== undefined) extras[c.llave] = v;
   }
   const rucValidado = i.ruc_validado === true && t(i.ruc);
   return {
     dni: normalizarDni(t(i.dni) || dni),
     nombres: validada ? t(i.nombres) : t(payload.FirstName),
-    // Con identidad: todo en Nombres y un espacio en Apellido paterno (acuerdo). Sin ella, lo que escribió la persona.
-    apellidoPaterno: validada ? " " : t(payload.LastName),
-    apellidoMaterno: validada ? "" : t(payload.PersonDEO_CTRApellidoMaterno_c),
+    // Con identidad de la API de RENIEC: nombres y apellidos separados. Con la del padrón (nombre junto): todo en
+    // Nombres y un espacio en Apellido paterno (acuerdo). Sin identidad, lo que escribió la persona.
+    apellidoPaterno: validada ? (separado ? t(i.apellido_paterno) : " ") : t(payload.LastName),
+    apellidoMaterno: validada ? (separado ? t(i.apellido_materno) : "") : t(payload.PersonDEO_CTRApellidoMaterno_c),
     identidadValidada: validada,
     correo: t(payload.EmailAddress),
     correoValido,
@@ -310,7 +312,7 @@ export function planActualizarContacto(c: ContactoDetalle, d: DatosContacto, o: 
 
   // Campos de formulario: lo más reciente gana.
   const extras = { ...(d.extras ?? {}) };
-  // País, ciudad y distrito viven en la dirección principal: sin dirección, Oracle responde 500 (probado el 08/11/2026).
+  // País, ciudad, distrito y dirección viven en la dirección principal: sin dirección, Oracle responde 500 (probado el 08/11/2026).
   const sinDireccion = actual("Country") == null || actual("Country") === "";
   for (const campo of CAMPOS_CONTACTO_EXTRA) {
     const valor = extras[campo.llave];

@@ -6,7 +6,7 @@
  * corran dos del mismo DNI; la que tuvo que esperar la toma quien termine la primera.
  */
 import { createHmac } from "node:crypto";
-import { PASOS, campoPayload, type Ambiente, type PasoId, type Solicitud, type TipoError } from "@/lib/eloqua-oracle";
+import { PASOS, campoPayload, tipoAccionDePayload, type Ambiente, type PasoId, type Solicitud, type TipoError } from "@/lib/eloqua-oracle";
 import type { EventoPaso } from "@/lib/identidad/pasos";
 import { avisosEnviados } from "./aviso";
 import { ejecutarFlujoReal } from "./flujo-real";
@@ -77,7 +77,7 @@ async function etapaLeads(ambiente: AmbienteReal, s: Solicitud): Promise<void> {
       correoValido: s.correo_valido ?? null,
       telefonoValido: s.telefono_valido ?? null,
       identidad: identidad?.nombres ? { dni: identidad.dni || s.dni, nombres: identidad.nombres, apellidoPaterno: identidad.apellido_paterno ?? "", apellidoMaterno: identidad.apellido_materno ?? "" } : null,
-      tipoAccion: campoPayload(s.payload, "CTRTipoDeAccion_c"),
+      tipoAccion: tipoAccionDePayload(s.payload),
       rdvLink: campoPayload(s.payload, "CTREloquaRDV_c"),
       payload: s.payload,
       omitirProgramas: yaListos.map((p) => p.codigo_crm),

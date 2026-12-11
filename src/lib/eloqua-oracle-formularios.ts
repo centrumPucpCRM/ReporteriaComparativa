@@ -41,6 +41,8 @@ export interface CampoContactoExtra {
   tipo: TipoValor;
   /** Lista de valores de Oracle contra la que se valida (`/contacts/{n}/lov/{lista}`). */
   lista?: string;
+  /** Llave anterior del contrato que se sigue aceptando (p. ej. Address1 → AddressLine1). */
+  alias?: string;
 }
 
 /** Lo que llega del formulario y se escribe en el contacto (además de nombre, documento, correo y celular). */
@@ -52,6 +54,7 @@ export const CAMPOS_CONTACTO_EXTRA: CampoContactoExtra[] = [
   { llave: "PersonDEO_CTRNacionalidad_c", etiqueta: "Nacionalidad", tipo: "texto" },
   { llave: "Province", etiqueta: "Ciudad", tipo: "texto" },
   { llave: "City", etiqueta: "Distrito", tipo: "texto" },
+  { llave: "AddressLine1", etiqueta: "Dirección", tipo: "texto", alias: "Address1" },
   { llave: "PersonDEO_CTRCorreoEloqua_c", etiqueta: "Correo secundario", tipo: "texto" },
   { llave: "HomePhoneNumber", etiqueta: "Teléfono de domicilio", tipo: "texto" },
   { llave: "PersonDEO_CTRInstitucionAcademica_c", etiqueta: "Institución académica", tipo: "texto", lista: "PersonDEO_LOVVA_For_CTRInstitucionAcademica_c" },
@@ -71,7 +74,6 @@ export const CAMPOS_CONTACTO_EXTRA: CampoContactoExtra[] = [
 
 /** Llegan en el payload pero no se escriben en el contacto: por qué. */
 export const LLAVES_NO_ESCRITAS: Record<string, { etiqueta: string; motivo: string }> = {
-  Address1: { etiqueta: "Dirección", motivo: "la dirección va en la dirección principal del contacto, que todavía no se escribe (pendiente)" },
   CTRMonedaSalario: { etiqueta: "Moneda del salario", motivo: "Oracle no tiene un campo para la moneda del salario" },
   CTRCanalDeAtencion: { etiqueta: "Canal por el que fue atendido", motivo: "no hay un campo de Oracle acordado para el canal (por confirmar)" },
 };
@@ -336,7 +338,7 @@ export function payloadDeFormulario(id: FormularioId, valores: Record<string, st
     poner("PersonDEO_CTRNacionalidad_c", v("nacionalidad"));
     poner("Province", v("ciudad"));
     poner("City", v("distrito1"));
-    poner("Address1", v("address1"));
+    poner("AddressLine1", v("address1"));
     poner("PersonDEO_CTRInstitucionAcademica_c", v("aDInstituciOnAcadEmica1"));
     poner("PersonDEO_CTRGradoacademico_c", v("aDGradoAcadEmico1"));
     poner("PersonDEO_CTREspecialidad_c", v("aDEspecialidad1"));
