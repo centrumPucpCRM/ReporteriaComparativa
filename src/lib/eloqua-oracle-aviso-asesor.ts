@@ -312,7 +312,7 @@ export function porQuePuntaje(k: Contactabilidad): { puntos: number; texto: stri
  * Asunto, texto y HTML del aviso al asesor. Diseño del 22/11/2026 (imagen de referencia del usuario): franja de
  * color del nivel arriba, cabecera con el puntaje grande, el título («Buena oportunidad»), una frase y la barra
  * Baja/Media/Alta, y a la derecha los botones (Llamar, Continuar su chat en Infobip, Entrar al CRM); debajo las marcas
- * ✓/✗ y etiquetas; a dos columnas «Hola, {asesor}» + «En 3 líneas» + datos | contadores, oportunidades, últimos 5
+ * ✓/✗ y etiquetas; «Hola, {asesor}» + «En 3 líneas» a todo el ancho; a dos columnas datos | contadores, oportunidades, últimos 5
  * leads (nombre corto) y «Por qué tiene N»; al pie, en gris, el lead y la conversación de Infobip (en amarillo).
  * Fondo gris, sin barra azul ni pie rojo.
  */
@@ -390,6 +390,11 @@ export function correoAsesor(a: AvisoAsesor) {
     ...botones.map((b) => `${b.texto}: ${b.url ?? `no disponible (${b.nota})`}`),
     ...(avisoSinChat ? ["", `⚠ ${avisoSinChat}`] : []),
     "",
+    saludo,
+    "",
+    "EN 3 LÍNEAS",
+    ...lineas.map((l, i) => `${i + 1}. ${sinNegrita(l)}`),
+    "",
     ...filas.map(([e, v]) => `${e}: ${v}`),
     ...(k
       ? [
@@ -401,11 +406,6 @@ export function correoAsesor(a: AvisoAsesor) {
           ...porQue.map((p) => `  ${conSigno(p.puntos)} ${p.texto}`),
         ]
       : []),
-    "",
-    saludo,
-    "",
-    "EN 3 LÍNEAS",
-    ...lineas.map((l, i) => `${i + 1}. ${sinNegrita(l)}`),
     "",
     `Si esta vez no avanza, marca en el CRM su motivo de baja: ${MOTIVOS_BAJA.join(" · ")}.`,
     ...(ficha.length ? ["", "FICHA COMPLETA (LO QUE ENVIÓ EL CLIENTE)", ...ficha.map(([e, v]) => `  ${e}: ${v.replaceAll("\n", " / ")}`)] : []),
@@ -452,11 +452,11 @@ ${htmlBotones ? `<td valign="middle" width="230" style="padding:24px 28px 14px 0
     ...info.map((t) => chip(escapar(t), "#e8effc", AZUL_INFO)),
   ].join("");
   const subtitulo = (t: string) => `<p style="margin:0 0 10px;font-weight:bold;color:${TINTA};font-size:13px;letter-spacing:.6px">${t}</p>`;
-  // Orden pedido por el usuario (03/12/2026): a la izquierda los datos del cliente; a la derecha contadores,
-  // oportunidades, «Por qué tiene N» y debajo el saludo con «En 3 líneas».
-  const tresLineasHtml = `<p style="margin:20px 0 12px;color:#475569;font-size:15px">${escapar(saludo)}</p>
+  // Orden pedido por el usuario: el saludo con «En 3 líneas» va arriba, a todo el ancho, justo bajo las marcas
+  // (11/12/2026); debajo, a la izquierda los datos del cliente y a la derecha contadores, oportunidades y «Por qué tiene N».
+  const tresLineasHtml = `<div style="padding:20px 28px 16px;border-bottom:1px solid #e5e7eb"><p style="margin:0 0 12px;color:#475569;font-size:15px">${escapar(saludo)}</p>
 ${subtitulo("EN 3 LÍNEAS")}
-<ol style="margin:0;padding-left:22px;font-size:15px;color:${TINTA}">${lineas.map((l) => `<li style="margin:0 0 8px">${negritas(l)}</li>`).join("")}</ol>`;
+<ol style="margin:0;padding-left:22px;font-size:15px;color:${TINTA}">${lineas.map((l) => `<li style="margin:0 0 8px">${negritas(l)}</li>`).join("")}</ol></div>`;
   const izquierda = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="${F};font-size:13px">${filas
     .map(
       ([e, v]) =>
@@ -472,7 +472,7 @@ ${subtitulo("EN 3 LÍNEAS")}
         .map((p) => `<div style="padding:3px 0;font-size:13px"><b style="color:${p.puntos >= 0 ? VERDE : ROJO}">${conSigno(p.puntos).replace("-", "−")}</b> ${escapar(p.texto)}</div>`)
         .join("")}</div>`
     : `<p style="margin:0;font-size:13px;color:#64748b">No se pudo leer su historial en Oracle.</p>`;
-  const derecha = `${resumenK}${tresLineasHtml}`;
+  const derecha = resumenK;
   const motivo = (t: string) =>
     a.enlaces?.crm
       ? `<a href="${escapar(a.enlaces.crm)}" target="_blank" style="display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:16px;background:#ffffff;border:1px solid #cbd5e1;color:${TINTA};font-size:13px;text-decoration:none">${escapar(t)}</a>`
@@ -494,6 +494,7 @@ ${subtitulo("EN 3 LÍNEAS")}
 <table role="presentation" width="860" cellpadding="0" cellspacing="0" style="max-width:860px;background:#ffffff;${F}"><tr><td>
 ${cabecera}
 <div style="padding:14px 28px 8px;border-bottom:1px solid #e5e7eb">${fichas}${avisoSinChat ? `<div style="margin:4px 0 8px;padding:10px 14px;border-radius:8px;background:#fef3c7;border:1px solid #fcd34d;color:#78350f;font-size:13px">⚠ ${escapar(avisoSinChat)}</div>` : ""}</div>
+${tresLineasHtml}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
 <td valign="top" width="44%" style="padding:24px 16px 24px 28px">${izquierda}</td>
 <td valign="top" width="56%" style="padding:24px 28px 24px 16px">${derecha}</td>
