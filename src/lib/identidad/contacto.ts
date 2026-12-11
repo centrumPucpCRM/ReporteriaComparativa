@@ -12,7 +12,8 @@
  *
  * Usa las credenciales reales de Infobip (INFOBIP_API_HOST / INFOBIP_API_KEY), no InfobipExt.
  */
-import { enviarPlantillaDirecta, getDeliveryStatus, type EstadoEntrega } from "@/lib/infobip";
+import { enviarPlantillaDirecta, type EstadoEntrega } from "@/lib/infobip";
+import { estadoEntrega, urlAvisoEntrega } from "./entrega-whatsapp";
 
 /**
  * Plantilla de confirmación: UTILITY, es_PE, aprobada (creada para este paso). {{1}} = nombre:
@@ -95,6 +96,7 @@ export async function probarTelefono(celular: string, nombre: string, forzarA?: 
       templateName: PLANTILLA_CONFIRMACION.nombre,
       language: PLANTILLA_CONFIRMACION.idioma,
       placeholders: [primerNombre],
+      notifyUrl: urlAvisoEntrega(),
     });
   } catch (e) {
     // Sin credenciales de Infobip, por ejemplo.
@@ -126,12 +128,13 @@ export async function probarTelefono(celular: string, nombre: string, forzarA?: 
 
   // Consulta de entrega cada segundo hasta DELIVERED o un fallo.
   const t0 = Date.now();
-  let ultimo: EstadoEntrega | null = null;
+  let ultimo: (EstadoEntrega & { fuente?: string }) | null = null;
   const consultas: string[] = [];
   while (Date.now() - t0 < ESPERA_ENTREGA_S * 1000) {
     await dormir(1000);
     try {
-      ultimo = (await getDeliveryStatus([messageId])).get(messageId) ?? ultimo;
+      // Primero el reporte que empuja Infobip (llega en ~2 s); su registro a veces tarda más de 25 s.
+      ultimo = (await estadoEntrega(messageId)) ?? ultimo;
     } catch {
       /* un fallo puntual de la consulta no cambia nada: se vuelve a preguntar */
     }
@@ -140,7 +143,7 @@ export async function probarTelefono(celular: string, nombre: string, forzarA?: 
     if (ultimo && (ultimo.grupo === "DELIVERED" || FALLIDO.has(ultimo.grupo))) break;
   }
   const segundos = Math.round((Date.now() - t0) / 1000);
-  const entrega = ultimo ? { estado: ultimo.grupo, nombre: ultimo.nombre } : { estado: "SIN_REPORTE" };
+  const entrega = ultimo ? { estado: ultimo.grupo, nombre: ultimo.nombre, fuente: ultimo.fuente ?? null } : { estado: "SIN_REPORTE" };
   const comun = { ...base, ...envio, message_id: messageId, envio: r.data.nombre, entrega, segundos_esperando: segundos, consultas };
 
   if (ultimo && FALLIDO.has(ultimo.grupo)) {
@@ -172,7 +175,7 @@ export async function probarTelefono(celular: string, nombre: string, forzarA?: 
       motivo: `WhatsApp no confirmó la entrega en ${segundos} s`,
       error: {
         estado: ultimo?.nombre ?? "SIN_REPORTE",
-        detalle: "El número no tiene WhatsApp, está apagado o bloqueó al remitente (un número normal confirma en ~2 s)",
+        detalle: "Sin confirmación todavía: puede no tener WhatsApp, estar apagado o haber bloqueado al remitente, o Infobip aún no lo informa. Se vuelve a consultar antes de crear el contacto.",
       },
     },
   };

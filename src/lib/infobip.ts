@@ -396,6 +396,8 @@ export async function enviarPlantillaDirecta(input: {
   templateName: string;
   language: string;
   placeholders: string[];
+  /** Infobip empuja aquí el reporte de entrega (más rápido que su registro). */
+  notifyUrl?: string | null;
 }): Promise<InfobipResponse<EnvioDirecto>> {
   const r = await request<{ messages?: { messageId?: string; status?: { groupName?: string; name?: string; description?: string } }[] }>(
     "POST",
@@ -410,6 +412,7 @@ export async function enviarPlantillaDirecta(input: {
             templateData: { body: { placeholders: input.placeholders } },
             language: input.language,
           },
+          ...(input.notifyUrl ? { notifyUrl: input.notifyUrl } : {}),
         },
       ],
     },

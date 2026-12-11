@@ -14,6 +14,7 @@ import { etapaIdentidad } from "./identidad";
 import { TELEFONO_PRUEBA, TELEFONOS_FICTICIOS_TEST } from "./infobip";
 import * as repo from "./repo";
 import { urlPropia } from "@/lib/url-propia";
+import { estadoEntrega } from "@/lib/identidad/entrega-whatsapp";
 
 type AmbienteReal = Exclude<Ambiente, "demo">;
 
@@ -129,6 +130,32 @@ async function etapaLeads(ambiente: AmbienteReal, s: Solicitud): Promise<void> {
   });
 }
 
+/**
+ * Segunda consulta del WhatsApp de prueba antes de crear el contacto y el lead (11/12/2026): si Validar teléfono no vio la
+ * entrega en su espera pero ahora Infobip la confirma, el teléfono pasa a válido (se escribe en Oracle, suma al puntaje y
+ * el aviso al asesor lo muestra bien). Un rechazo real de WhatsApp no cambia nada.
+ */
+async function reconfirmarTelefono(ambiente: AmbienteReal, s: Solicitud): Promise<Solicitud> {
+  if (s.telefono_valido !== false || !s.telefono_prueba_id) return s;
+  const t0 = Date.now();
+  const e = await estadoEntrega(s.telefono_prueba_id).catch(() => null);
+  if (e?.grupo !== "DELIVERED") return s;
+  await repo.actualizarSolicitud(ambiente, s.id, { telefono_valido: true });
+  await repo.registrarEventoPrograma(ambiente, s.id, null, {
+    paso: "VALIDAR_TELEFONO",
+    resultado: "OK",
+    duracion_ms: Date.now() - t0,
+    detalle: {
+      valido: true,
+      reconfirmado: true,
+      message_id: s.telefono_prueba_id,
+      entrega: { estado: e.grupo, nombre: e.nombre, fuente: e.fuente },
+      motivo: "WhatsApp confirmó la entrega después de la primera espera: el teléfono es válido",
+    },
+  });
+  return { ...s, telefono_valido: true };
+}
+
 async function procesarUna(ambiente: AmbienteReal, tomada: Solicitud): Promise<void> {
   let s = tomada;
   try {
@@ -144,6 +171,7 @@ async function procesarUna(ambiente: AmbienteReal, tomada: Solicitud): Promise<v
       if (!retomada) return;
       s = retomada;
     }
+    s = await reconfirmarTelefono(ambiente, s);
     await etapaLeads(ambiente, s);
   } catch (e) {
     await repo.actualizarSolicitud(ambiente, s.id, { estado: "ERROR", error_paso: s.paso_actual ?? "VALIDAR", error_tipo: "TEMPORAL", error_motivo: mensaje(e) }).catch((e2) => console.error(`[eloqua-oracle/${ambiente}] #${s.id}:`, mensaje(e2)));

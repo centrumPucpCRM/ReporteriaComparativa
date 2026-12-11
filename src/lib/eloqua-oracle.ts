@@ -294,7 +294,7 @@ export const DESCRIPCION_PASO: Record<PasoId, string> = {
   VALIDAR_CORREO:
     "Prueba el correo sin enviarle nada al cliente: sintaxis, dominio mal escrito (gmial.com, hotmail.con…) o desechable, y que el dominio reciba correo (MX). Marca correo_valido = true o false y sigue: no detiene el flujo. El valor se envía a Oracle.",
   VALIDAR_TELEFONO:
-    "Normaliza el celular (un celular peruano de 9 dígitos recibe el 51) y le envía un WhatsApp de confirmación con la plantilla aprobada contacto_validacion_numero_v1 de Infobip; consulta el estado cada segundo (hasta 25 s). WhatsApp confirma la entrega → telefono_valido = true. Si Infobip no lo acepta, WhatsApp lo rechaza o no confirma la entrega en 25 s (número sin WhatsApp, apagado o que bloqueó al remitente) → false, con el error y su detalle. En Test el mensaje va siempre al 51991967975. No detiene el flujo. El valor se envía a Oracle.",
+    "Normaliza el celular (un celular peruano de 9 dígitos recibe el 51) y le envía un WhatsApp de confirmación con la plantilla aprobada contacto_validacion_numero_v1 de Infobip; consulta el estado cada segundo (hasta 25 s). WhatsApp confirma la entrega → telefono_valido = true. El estado lo empuja Infobip apenas lo tiene (notifyUrl) y, si no, se lee su registro. Si Infobip no lo acepta, WhatsApp lo rechaza o no confirma la entrega en 25 s → false, con el error y su detalle; sin confirmación se vuelve a consultar antes de crear el contacto, y si para entonces se entregó pasa a true. En Test el mensaje va siempre al 51991967975. No detiene el flujo. El valor se envía a Oracle.",
   CONTACTO_VALIDO:
     "¿Al menos uno de los dos (correo o teléfono) salió válido? Sí → sigue con la validación del DNI. No → no hay cómo contactar al cliente: se guarda en \"Ningún campo válido\".",
   SIN_CONTACTO_VALIDO:
@@ -391,6 +391,8 @@ export interface Solicitud {
   /** Resultado de VALIDAR_CORREO / VALIDAR_TELEFONO (null = aún no se probó). Se envía a Oracle. */
   correo_valido?: boolean | null;
   telefono_valido?: boolean | null;
+  /** message_id del WhatsApp de prueba de VALIDAR_TELEFONO (para volver a consultar su entrega). */
+  telefono_prueba_id?: string | null;
   recibido_at: string;
   iniciado_at: string | null;
   procesado_at: string | null;
