@@ -267,7 +267,7 @@ export function tresLineas(a: AvisoAsesor): string[] {
   const interes = !k
     ? "No se pudo leer su historial en Oracle."
     : bajas >= 2 && bajas >= convertidos
-      ? `Le interesa, pero **se ha enfriado ${veces(bajas)}**.`
+      ? `Le interesa este programa, pero **se ha enfriado en otras carteras ${veces(bajas)}**.`
       : convertidos > 0
         ? `Ya pasó a oportunidad **${veces(convertidos)}**: tiene interés real.`
         : total <= 1

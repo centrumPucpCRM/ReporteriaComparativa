@@ -80,10 +80,10 @@ describe("aviso al asesor (Notificar por correo)", () => {
   it("en 3 líneas: se enfría y qué preguntar, o celular no válido", () => {
     const k = calcularContactabilidad({ telefonoValido: true, correoValido: true, leads: Array.from({ length: 3 }, (_, i) => ({ numero: String(i), estado: "RETIRED", rank: "COOL", motivoBaja: "X", grado: "GR2" })), oportunidades: [] });
     const l = tresLineas(aviso({ accion: "ACTUALIZADO", contactabilidad: k, programa: { codigo: "1", nombre: "Edex Estrategia 2026-1 - Abril -Comunicación Interna III" } }));
-    assert.deepEqual(l, ["Ya lo atiendes; vuelve por **Comunicación Interna** (abril).", "Le interesa, pero **se ha enfriado 3 veces**.", "Pregúntale **qué lo frenó antes**, no le vuelvas a presentar el programa."]);
+    assert.deepEqual(l, ["Ya lo atiendes; vuelve por **Comunicación Interna** (abril).", "Le interesa este programa, pero **se ha enfriado en otras carteras 3 veces**.", "Pregúntale **qué lo frenó antes**, no le vuelvas a presentar el programa."]);
     const sinCel = tresLineas(aviso({ contactabilidad: k, contacto: { telefonoValido: false, correoValido: true, identidadValidada: true, conversacionInfobip: null } }));
     assert.match(sinCel[2], /escríbele por correo/);
-    assert.match(correoAsesor(aviso({ contactabilidad: k })).html, /<b>se ha enfriado 3 veces<\/b>/);
+    assert.match(correoAsesor(aviso({ contactabilidad: k })).html, /<b>se ha enfriado en otras carteras 3 veces<\/b>/);
   });
 
   it("lo que no vino no aparece (sin empresa, sin origen, sin nombre del asesor, sin puntaje)", () => {
