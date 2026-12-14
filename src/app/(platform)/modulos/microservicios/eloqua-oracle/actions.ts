@@ -167,6 +167,16 @@ export async function corregirCodigoCrm(id: number, texto: string): Promise<Resu
   }, false);
 }
 
+/** Archivar (sacar del lienzo) o desarchivar una solicitud. No cambia su estado ni la procesa. */
+export async function archivarSolicitud(id: number, archivar: boolean): Promise<Resultado> {
+  return ejecutar(async (amb, usuario) => {
+    if (amb === "demo") return archivar ? `#${id} se archivaría` : `#${id} se desarchivaría`;
+    const evento = await repo.cambiarArchivo(amb, id, archivar, usuario);
+    after(() => repo.registrarEventos(amb, id, [evento]).catch((e) => console.error("[eloqua-oracle] evento de archivo:", e)));
+    return archivar ? `#${id} archivada: ya no se ve en el lienzo` : `#${id} desarchivada: vuelve al lienzo`;
+  });
+}
+
 export async function reintentarPaso(paso: string): Promise<Resultado> {
   return ejecutar(async (amb) => {
     const n = await repo.reintentarPorPaso(amb, paso);

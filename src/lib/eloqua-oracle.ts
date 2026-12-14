@@ -501,6 +501,8 @@ export interface Cola {
       muestras: { id: number; dni: string; motivo: string | null; estado: EstadoSolicitud; info: InfoFicha }[];
     }
   >;
+  /** Archivadas a mano (`payload._archivada`): no se dibujan en el lienzo, solo en la sección «Archivadas» de su paso. */
+  archivadas?: { id: number; dni: string; estado: EstadoSolicitud; paso: string; motivo: string | null; por: string | null; en: string | null; info: InfoFicha }[];
 }
 
 export type FilaCola = Pick<Solicitud, "id" | "dni" | "estado" | "paso_actual" | "error_paso" | "error_motivo" | "recibido_at"> & {
@@ -510,6 +512,9 @@ export type FilaCola = Pick<Solicitud, "id" | "dni" | "estado" | "paso_actual" |
   programa?: string | null;
   observacion?: string | null;
   correo?: string | null;
+  /** Solo en la consulta de archivadas: quién y cuándo (`payload._archivada`). */
+  archivada_por?: string | null;
+  archivada_en?: string | null;
   payload?: Record<string, unknown>;
 };
 

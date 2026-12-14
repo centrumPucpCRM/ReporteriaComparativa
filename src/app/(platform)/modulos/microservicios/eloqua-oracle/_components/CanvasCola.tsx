@@ -40,6 +40,7 @@ import { BotonAccion, UmbralDni } from "./controles";
 import PruebaContactoLead, { esPasoContactoLead } from "./PruebaContactoLead";
 import PruebaInfobip from "./PruebaInfobip";
 import CorregirCodigoCrm from "./CorregirCodigoCrm";
+import ArchivarSolicitud from "./ArchivarSolicitud";
 import PruebaPaso, { ramaIdentidad } from "./PruebaPaso";
 
 const BASE = "/modulos/microservicios/eloqua-oracle";
@@ -115,6 +116,8 @@ export default function CanvasCola({ cola: real, umbralDni, tiempos, ambiente }:
 
   // El detalle del paso es un pop-up: solo se abre al hacer clic en un paso.
   const [seleccion, setSeleccion] = useState<Seleccion | null>(null);
+  /** Archivadas a mano de un paso (solo de la cola real): no se dibujan, se listan en su panel para desarchivarlas. */
+  const archivadasDel = (paso: string) => (real.archivadas ?? []).filter((a) => a.paso === paso);
 
   let contenido;
   if (seleccion === "ENTRADA") {
@@ -187,7 +190,14 @@ export default function CanvasCola({ cola: real, umbralDni, tiempos, ambiente }:
                   </>
                 )}
                 {m.motivo && <div className="line-clamp-2 text-xs text-gray-500">{m.motivo}</div>}
-                {!simulado && m.estado === "CODIGO_INACTIVO" && <CorregirCodigoCrm key={`codigo-${m.id}`} id={m.id} />}
+                {!simulado && m.estado === "CODIGO_INACTIVO" && (
+                  <>
+                    <CorregirCodigoCrm key={`codigo-${m.id}`} id={m.id} />
+                    <div className="mt-1">
+                      <ArchivarSolicitud id={m.id} dni={m.dni} nombre={m.info.nombre} archivar />
+                    </div>
+                  </>
+                )}
                 {!simulado && m.estado !== "CODIGO_INACTIVO" && m.estado !== "EN_PROCESO" && (
                   <div className="mt-1">
                     <BotonAccion
@@ -232,6 +242,31 @@ export default function CanvasCola({ cola: real, umbralDni, tiempos, ambiente }:
           </div>
         ) : c?.fuera || c?.enCurso ? null : (
           <p className="text-xs text-gray-400">Nada detenido en este paso.</p>
+        )}
+        {!simulado && (seleccion === "CODIGO_CRM_INACTIVO" || archivadasDel(seleccion).length > 0) && (
+          <details className="rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-sm" open={false}>
+            <summary className="cursor-pointer text-xs font-semibold text-gray-700">🗄 Archivadas ({archivadasDel(seleccion).length})</summary>
+            {archivadasDel(seleccion).length ? (
+              <ul className="mt-1 divide-y divide-gray-200">
+                {archivadasDel(seleccion).map((a) => (
+                  <li key={a.id} className="py-1.5">
+                    <Ref id={a.id} dni={a.dni} simulado={false} />
+                    <div className="truncate text-xs text-gray-700">{a.info.nombre}</div>
+                    {a.info.programa && <div className="text-xs text-gray-500">Programa: {a.info.programa}</div>}
+                    <div className="text-[11px] text-gray-400">
+                      Archivada{a.en ? ` el ${formatoFecha(a.en)}` : ""}
+                      {a.por ? ` por ${a.por}` : ""}
+                    </div>
+                    <div className="mt-1">
+                      <ArchivarSolicitud id={a.id} dni={a.dni} nombre={a.info.nombre} archivar={false} />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1 text-xs text-gray-400">No hay archivadas en este paso.</p>
+            )}
+          </details>
         )}
         {!simulado && <PruebaPaso key={`paso-${seleccion}`} paso={seleccion} />}
         {seleccion.startsWith("INFOBIP_") && !simulado && <PruebaInfobip />}

@@ -16,6 +16,7 @@ import {
   PASOS_INSTANTANEOS,
   SCHEMA_POR_AMBIENTE,
   armarCola,
+  infoFicha,
   type Ambiente,
   type Cola,
   type Control,
@@ -114,17 +115,19 @@ export async function obtenerResumen(ambiente: Ambiente): Promise<Resumen> {
 /** Cuántas solicitudes hay en curso o con error en cada paso (para el canvas del Resumen). */
 export async function obtenerCola(ambiente: Ambiente): Promise<Cola> {
   let filas: FilaCola[];
+  let archivadas: FilaCola[] = [];
   if (ambiente === "demo") {
     filas = demoDetalles().map((d) => d.solicitud);
   } else {
     // Nombre, programa y nota salen del payload (para el tooltip de cada ficha del lienzo), sin traer el payload entero.
     const columnas =
       "id, dni, estado, paso_actual, error_paso, error_motivo, recibido_at, nombre:payload->>FirstName, apellido:payload->>LastName, programa:payload->>CTRSalesPrograma_c, observacion:payload->>CTRObservacion_c, correo:payload->>EmailAddress";
-    const [vivas, fuera] = await Promise.all([
+    const [vivas, fuera, arch] = await Promise.all([
       db(ambiente)
         .from("solicitud")
         .select(columnas)
         .in("estado", ["PENDIENTE", "EN_PROCESO", "ERROR", "PARCIAL", "EN_ESPERA", "CODIGO_INACTIVO"])
+        .is("payload->_archivada", null)
         .order("recibido_at", { ascending: false })
         .limit(5000),
       // Las que salieron de la cola son finales: solo las de hoy, para que no se acumulen.
@@ -132,15 +135,35 @@ export async function obtenerCola(ambiente: Ambiente): Promise<Cola> {
         .from("solicitud")
         .select(columnas)
         .eq("estado", "SIN_CONTACTO")
+        .is("payload->_archivada", null)
         .gte("recibido_at", inicioDelDiaLima())
         .order("recibido_at", { ascending: false })
         .limit(1000),
+      // Archivadas a mano: fuera del lienzo, solo en la sección «Archivadas» del panel de su paso.
+      db(ambiente)
+        .from("solicitud")
+        .select(`${columnas}, archivada_por:payload->_archivada->>por, archivada_en:payload->_archivada->>en`)
+        .not("payload->_archivada", "is", null)
+        .order("recibido_at", { ascending: false })
+        .limit(500),
     ]);
-    for (const r of [vivas, fuera]) if (r.error) fallo(ambiente, r.error);
+    for (const r of [vivas, fuera, arch]) if (r.error) fallo(ambiente, r.error);
     filas = [...(vivas.data as FilaCola[]), ...(fuera.data as FilaCola[])];
+    archivadas = arch.data as FilaCola[];
   }
 
-  return conNombresDePrograma(armarCola(filas), ambiente);
+  const cola = armarCola(filas);
+  cola.archivadas = archivadas.map((f) => ({
+    id: f.id,
+    dni: f.dni,
+    estado: f.estado,
+    paso: f.error_paso ?? f.paso_actual ?? "",
+    motivo: f.error_motivo,
+    por: f.archivada_por ?? null,
+    en: f.archivada_en ?? null,
+    info: infoFicha(f),
+  }));
+  return conNombresDePrograma(cola, ambiente);
 }
 
 /** Nombres de programa por código CRM (catálogo de Oracle), 30 min en memoria: el dashboard se relee cada pocos segundos. */
@@ -170,7 +193,11 @@ export async function nombresPrograma(codigos: string[]): Promise<Map<string, st
 /** Reemplaza los códigos de cada ficha por «Nombre (código)». En Demo los códigos son de mentira: quedan tal cual. */
 async function conNombresDePrograma(cola: Cola, ambiente: Ambiente): Promise<Cola> {
   if (ambiente === "demo") return cola;
-  const infos = [...cola.enCola.map((s) => s.info), ...Object.values(cola.porPaso).flatMap((p) => p.muestras.map((m) => m.info))];
+  const infos = [
+    ...cola.enCola.map((s) => s.info),
+    ...Object.values(cola.porPaso).flatMap((p) => p.muestras.map((m) => m.info)),
+    ...(cola.archivadas ?? []).map((a) => a.info),
+  ];
   const codigosDe = (programa: string) => programa.split(",").map((c) => c.trim()).filter(Boolean);
   const nombres = await nombresPrograma(infos.flatMap((i) => codigosDe(i.programa)));
   for (const i of infos) i.programa = codigosDe(i.programa).map((c) => nombres.get(c) ?? c).join(" · ");
@@ -402,7 +429,40 @@ export async function corregirCodigoCrm(ambiente: Exclude<Ambiente, "demo">, id:
   return { paso: "CODIGO_CRM_INACTIVO", resultado: "OK", duracion_ms: 0, detalle: { corregido: true, antes, despues, por: usuario, motivo: `Código CRM corregido a mano: ${antes || "—"} → ${despues}. Vuelve a Validar.` } };
 }
 
-/** Reintenta todas las solicitudes que se detuvieron en un paso (botón del canvas). */
+/**
+ * Archivar = sacarla del lienzo para que no haga ruido, sin cambiar su estado ni borrar nada (14/12/2026, pedido del
+ * usuario). La marca vive en `payload._archivada` ({ por, en }), así no hace falta migración; `payload._archivos`
+ * guarda el historial de archivar / desarchivar. Las archivadas no salen en el lienzo ni en «Reintentar las N».
+ */
+export async function cambiarArchivo(ambiente: Exclude<Ambiente, "demo">, id: number, archivar: boolean, usuario: string): Promise<EventoNuevo> {
+  const q = db(ambiente);
+  const { data, error } = await q.from("solicitud").select("estado, paso_actual, payload").eq("id", id).maybeSingle();
+  if (error) fallo(ambiente, error);
+  const s = data as { estado: string; paso_actual: string | null; payload: Record<string, unknown> | null } | null;
+  if (!s) throw new Error(`La solicitud #${id} no existe.`);
+  if (archivar && (s.estado === "PENDIENTE" || s.estado === "EN_PROCESO")) throw new Error(`La solicitud #${id} está en curso (${s.estado}): no se puede archivar ahora.`);
+  const payload = { ...(s.payload ?? {}) };
+  const ya = !!payload._archivada;
+  if (archivar === ya) throw new Error(`La solicitud #${id} ${ya ? "ya está archivada" : "no está archivada"}.`);
+  const en = new Date().toISOString();
+  const historial = Array.isArray(payload._archivos) ? (payload._archivos as unknown[]) : [];
+  payload._archivos = [...historial, { accion: archivar ? "ARCHIVAR" : "DESARCHIVAR", por: usuario, en }];
+  if (archivar) payload._archivada = { por: usuario, en };
+  else delete payload._archivada;
+  const { data: hecho, error: e2 } = await q
+    .from("solicitud")
+    .update({ payload, updated_at: en })
+    .eq("id", id)
+    .eq("estado", s.estado)
+    .select("id");
+  if (e2) fallo(ambiente, e2);
+  if (!(hecho as unknown[]).length) throw new Error(`La solicitud #${id} cambió de estado mientras tanto: vuelve a intentarlo.`);
+  avisar(ambiente, { id });
+  const motivo = archivar ? `Archivada a mano por ${usuario}: no se muestra en el lienzo.` : `Desarchivada por ${usuario}: vuelve al lienzo.`;
+  return { paso: s.paso_actual ?? "VALIDAR", resultado: "OK", duracion_ms: 0, detalle: { archivada: archivar, por: usuario, motivo } };
+}
+
+/** Reintenta todas las solicitudes que se detuvieron en un paso (botón del canvas). Las archivadas no. */
 export async function reintentarPorPaso(ambiente: Ambiente, paso: string): Promise<number> {
   if (ambiente === "demo") {
     return demoDetalles().filter((d) => ["ERROR", "PARCIAL", "CODIGO_INACTIVO"].includes(d.solicitud.estado) && d.solicitud.error_paso === paso).length;
@@ -412,6 +472,7 @@ export async function reintentarPorPaso(ambiente: Ambiente, paso: string): Promi
     .update({ estado: "PENDIENTE", updated_at: new Date().toISOString() })
     .eq("error_paso", paso)
     .in("estado", ["ERROR", "PARCIAL", "CODIGO_INACTIVO"])
+    .is("payload->_archivada", null)
     .select("id");
   if (error) fallo(ambiente, error);
   return (data as unknown[]).length;
