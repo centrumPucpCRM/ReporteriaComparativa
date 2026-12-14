@@ -59,16 +59,19 @@ export function TablaSolicitudes({
   filas,
   vacio,
   mostrarResuelta = false,
+  altoMaximo,
 }: {
   filas: (Solicitud & { programas: SolicitudPrograma[] })[];
   vacio: string;
   mostrarResuelta?: boolean;
+  /** Clases de Tailwind para limitar el alto: la tabla se desplaza por dentro con el encabezado fijo. */
+  altoMaximo?: string;
 }) {
   return (
     <Tarjeta className="overflow-hidden">
-      <div className="overflow-x-auto">
+      <div className={`overflow-x-auto ${altoMaximo ? `overflow-y-auto ${altoMaximo}` : ""}`}>
         <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+          <thead className="sticky top-0 z-10 bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
             <tr>
               <th className="px-4 py-3">#</th>
               <th className="px-4 py-3">Recibido</th>
@@ -143,23 +146,94 @@ export function TablaSolicitudes({
   );
 }
 
-export function Paginador({ page, total, pageSize, href }: { page: number; total: number; pageSize: number; href: (p: number) => string }) {
+/** Páginas a mostrar: la primera, la última y dos a cada lado de la actual; `null` = «…». */
+function paginasVisibles(page: number, paginas: number): (number | null)[] {
+  const set = new Set([1, paginas]);
+  for (let p = page - 2; p <= page + 2; p++) if (p >= 1 && p <= paginas) set.add(p);
+  const orden = [...set].sort((a, b) => a - b);
+  const out: (number | null)[] = [];
+  orden.forEach((p, i) => {
+    if (i > 0 && p - orden[i - 1] > 1) out.push(null);
+    out.push(p);
+  });
+  return out;
+}
+
+export function Paginador({
+  page,
+  total,
+  pageSize,
+  href,
+  tamanos,
+  hrefTamano,
+}: {
+  page: number;
+  total: number;
+  pageSize: number;
+  href: (p: number) => string;
+  /** Con `tamanos` y `hrefTamano` se muestra el selector «Mostrar 25 · 50 · 100». */
+  tamanos?: number[];
+  hrefTamano?: (n: number) => string;
+}) {
   const paginas = Math.max(1, Math.ceil(total / pageSize));
-  if (paginas <= 1) return null;
+  const conSelector = !!(tamanos?.length && hrefTamano);
+  if (paginas <= 1 && !conSelector) return null;
+  const boton = "rounded-lg border border-gray-300 bg-white px-3 py-1 hover:bg-gray-50";
+  const desde = total ? (page - 1) * pageSize + 1 : 0;
+  const hasta = Math.min(total, page * pageSize);
   return (
-    <div className="flex items-center justify-end gap-2 text-sm text-gray-600">
-      <span>
-        Página {page} de {paginas} · {total} registros
-      </span>
-      {page > 1 && (
-        <Link href={href(page - 1)} className="rounded-lg border border-gray-300 bg-white px-3 py-1 hover:bg-gray-50">
-          Anterior
-        </Link>
-      )}
-      {page < paginas && (
-        <Link href={href(page + 1)} className="rounded-lg border border-gray-300 bg-white px-3 py-1 hover:bg-gray-50">
-          Siguiente
-        </Link>
+    <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-gray-600">
+      <div className="flex items-center gap-3">
+        {conSelector && (
+          <div className="flex items-center gap-1">
+            <span className="mr-1">Mostrar</span>
+            {tamanos!.map((n) => (
+              <Link
+                key={n}
+                href={hrefTamano!(n)}
+                className={`rounded-lg border px-2.5 py-1 ${n === pageSize ? "border-violet-600 bg-violet-600 font-semibold text-white" : "border-gray-300 bg-white hover:bg-gray-50"}`}
+              >
+                {n}
+              </Link>
+            ))}
+          </div>
+        )}
+        <span>
+          {desde.toLocaleString("es-PE")}–{hasta.toLocaleString("es-PE")} de {total.toLocaleString("es-PE")}
+        </span>
+      </div>
+      {paginas > 1 && (
+        <div className="flex flex-wrap items-center gap-1">
+          {page > 1 ? (
+            <Link href={href(page - 1)} className={boton}>
+              Anterior
+            </Link>
+          ) : (
+            <span className={`${boton} cursor-not-allowed opacity-40`}>Anterior</span>
+          )}
+          {paginasVisibles(page, paginas).map((p, i) =>
+            p === null ? (
+              <span key={`h${i}`} className="px-1 text-gray-400">
+                …
+              </span>
+            ) : (
+              <Link
+                key={p}
+                href={href(p)}
+                className={`min-w-9 rounded-lg border px-2.5 py-1 text-center ${p === page ? "border-violet-600 bg-violet-50 font-semibold text-violet-700" : "border-gray-300 bg-white hover:bg-gray-50"}`}
+              >
+                {p}
+              </Link>
+            ),
+          )}
+          {page < paginas ? (
+            <Link href={href(page + 1)} className={boton}>
+              Siguiente
+            </Link>
+          ) : (
+            <span className={`${boton} cursor-not-allowed opacity-40`}>Siguiente</span>
+          )}
+        </div>
       )}
     </div>
   );

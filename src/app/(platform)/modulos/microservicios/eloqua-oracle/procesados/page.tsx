@@ -4,16 +4,18 @@ import { AvisoError, BASE, Encabezado, Paginador, TablaSolicitudes } from "../_c
 
 export const dynamic = "force-dynamic";
 
-const PAGE_SIZE = 50;
+const TAMANOS = [25, 50, 100];
 const TODOS = Object.keys(ESTADO_ESTILO) as EstadoSolicitud[];
 
 /**
  * Todas las solicitudes que llegaron, con su estado, y un buscador por DNI, correo o celular (también nombre).
  * Es la única lista del menú junto al Resumen (dashboard) y el Contrato Eloqua (03/12/2026).
  */
-export default async function ProcesadosPage({ searchParams }: { searchParams: Promise<{ page?: string; q?: string; estado?: string }> }) {
+export default async function ProcesadosPage({ searchParams }: { searchParams: Promise<{ page?: string; q?: string; estado?: string; tam?: string }> }) {
   const sp = await searchParams;
-  const page = Number(sp.page) || 1;
+  const page = Math.max(1, Number(sp.page) || 1);
+  // 25 por página por defecto (pedido del usuario, 14/12/2026); también 50 o 100.
+  const PAGE_SIZE = TAMANOS.includes(Number(sp.tam)) ? Number(sp.tam) : TAMANOS[0];
   const q = (sp.q ?? "").trim();
   const estado = TODOS.includes(sp.estado as EstadoSolicitud) ? (sp.estado as EstadoSolicitud) : null;
   const ambiente = await leerAmbiente();
@@ -24,10 +26,16 @@ export default async function ProcesadosPage({ searchParams }: { searchParams: P
   } catch (e) {
     error = e instanceof Error ? e.message : String(e);
   }
-  const href = (p: number) => `${BASE}/procesados?${new URLSearchParams({ ...(q ? { q } : {}), ...(estado ? { estado } : {}), page: String(p) })}`;
+  const url = (p: number, tam: number) =>
+    `${BASE}/procesados?${new URLSearchParams({
+      ...(q ? { q } : {}),
+      ...(estado ? { estado } : {}),
+      ...(tam !== TAMANOS[0] ? { tam: String(tam) } : {}),
+      page: String(p),
+    })}`;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 px-4 py-8">
+    <div className="mx-auto max-w-7xl space-y-4 px-4 py-8">
       <Encabezado
         titulo="Procesados"
         descripcion="Todas las solicitudes que llegaron de Eloqua, con su estado. Busca por DNI, correo o celular (o por nombre); haz clic en el número para ver su recorrido completo."
@@ -47,6 +55,7 @@ export default async function ProcesadosPage({ searchParams }: { searchParams: P
             </option>
           ))}
         </select>
+        {PAGE_SIZE !== TAMANOS[0] && <input type="hidden" name="tam" value={PAGE_SIZE} />}
         <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700">
           Buscar
         </button>
@@ -60,8 +69,20 @@ export default async function ProcesadosPage({ searchParams }: { searchParams: P
       {error && <AvisoError mensaje={error} />}
       {datos && (
         <>
-          <TablaSolicitudes filas={datos.filas} vacio={q || estado ? "Ninguna solicitud coincide con la búsqueda." : "Aún no llegó ninguna solicitud."} />
-          <Paginador page={page} total={datos.total} pageSize={PAGE_SIZE} href={href} />
+          {/* La tabla no pasa del alto de la pantalla: se desplaza por dentro y el paginador queda a la vista. */}
+          <TablaSolicitudes
+            filas={datos.filas}
+            vacio={q || estado ? "Ninguna solicitud coincide con la búsqueda." : "Aún no llegó ninguna solicitud."}
+            altoMaximo="max-h-[max(18rem,calc(100dvh-25rem))]"
+          />
+          <Paginador
+            page={page}
+            total={datos.total}
+            pageSize={PAGE_SIZE}
+            href={(p) => url(p, PAGE_SIZE)}
+            tamanos={TAMANOS}
+            hrefTamano={(n) => url(1, n)}
+          />
         </>
       )}
     </div>
