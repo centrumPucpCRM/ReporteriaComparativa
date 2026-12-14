@@ -273,8 +273,8 @@ export async function ejecutarFlujoReal(e: EntradaFlujoReal, o: ObservadorFlujo)
 /** Fuera de Prod, el aviso al asesor va siempre aquí (no al asesor real). */
 export const CORREO_AVISO_PRUEBA = () => process.env.CORREO_AVISO_PRUEBA?.trim() || "andre.zambrano@pucp.edu.pe";
 
-/** En Prod, el aviso al asesor va con copia (CC) a este correo; `CORREO_AVISO_COPIA` lo cambia (varios separados por coma). */
-export const CORREO_AVISO_COPIA = () => process.env.CORREO_AVISO_COPIA?.trim() || "andre.zambrano@pucp.edu.pe";
+/** En Prod, el aviso al asesor va con copia (CC) a estos correos; `CORREO_AVISO_COPIA` los cambia (varios separados por coma). */
+export const CORREO_AVISO_COPIA = () => process.env.CORREO_AVISO_COPIA?.trim() || "andre.zambrano@pucp.edu.pe, centrum.informes@pucp.pe";
 
 /**
  * NOTIFICAR_CORREO: correo al asesor del lead (el de la regla de ventas si se creó; el dueño en Oracle si ya existía).
