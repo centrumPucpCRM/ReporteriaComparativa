@@ -17,6 +17,7 @@ import {
   SCHEMA_POR_AMBIENTE,
   armarCola,
   infoFicha,
+  origenSolicitud,
   type Ambiente,
   type Cola,
   type Control,
@@ -119,9 +120,9 @@ export async function obtenerCola(ambiente: Ambiente): Promise<Cola> {
   if (ambiente === "demo") {
     filas = demoDetalles().map((d) => d.solicitud);
   } else {
-    // Nombre, programa y nota salen del payload (para el tooltip de cada ficha del lienzo), sin traer el payload entero.
+    // Nombre, programa, nota y origen (Fuente / Detalle) salen del payload (para el tooltip de cada ficha del lienzo), sin traer el payload entero.
     const columnas =
-      "id, dni, estado, paso_actual, error_paso, error_motivo, recibido_at, nombre:payload->>FirstName, apellido:payload->>LastName, programa:payload->>CTRSalesPrograma_c, observacion:payload->>CTRObservacion_c, correo:payload->>EmailAddress";
+      "id, dni, estado, paso_actual, error_paso, error_motivo, recibido_at, nombre:payload->>FirstName, apellido:payload->>LastName, programa:payload->>CTRSalesPrograma_c, observacion:payload->>CTRObservacion_c, correo:payload->>EmailAddress, fuente:payload->>EloquaFuente_c, detalle:payload->>EloquaDetalle_c, formulario:payload->>CTREloquaTipoDeFormulario_c";
     const [vivas, fuera, arch] = await Promise.all([
       db(ambiente)
         .from("solicitud")
@@ -248,6 +249,10 @@ export interface FiltroSolicitudes {
   paso?: string | null;
   /** Texto a buscar: DNI, correo o celular (también nombre). Vacío = todas. */
   buscar?: string;
+  /** Solo las de esta Fuente (`EloquaFuente_c`, igual exacta). */
+  fuente?: string | null;
+  /** MASINFO (incluye las que no traen tipo) o ADMISION. */
+  formulario?: "MASINFO" | "ADMISION" | null;
   page?: number;
   pageSize?: number;
 }
@@ -290,7 +295,9 @@ export async function listarSolicitudes(
     const todas = demoDetalles()
       .filter((d) => f.estados.includes(d.solicitud.estado))
       .filter((d) => !f.paso || d.solicitud.error_paso === f.paso)
-      .filter((d) => !b || coincideBusqueda(d.solicitud, b));
+      .filter((d) => !b || coincideBusqueda(d.solicitud, b))
+      .filter((d) => !f.fuente || origenSolicitud(d.solicitud.payload).fuente === f.fuente)
+      .filter((d) => !f.formulario || origenSolicitud(d.solicitud.payload).formulario === f.formulario);
     return {
       filas: todas
         .slice((page - 1) * pageSize, page * pageSize)
@@ -307,9 +314,25 @@ export async function listarSolicitudes(
     .range((page - 1) * pageSize, page * pageSize - 1);
   if (f.paso) query = query.eq("error_paso", f.paso);
   if (b) query = query.or(b.filtro);
+  if (f.fuente) query = query.eq("payload->>EloquaFuente_c", f.fuente);
+  // Sin tipo de formulario es MASINFO (así se crea el lead); varios .or() se combinan con Y.
+  if (f.formulario === "ADMISION") query = query.ilike("payload->>CTREloquaTipoDeFormulario_c", "ADMISION");
+  if (f.formulario === "MASINFO") query = query.or("payload->>CTREloquaTipoDeFormulario_c.is.null,payload->>CTREloquaTipoDeFormulario_c.not.ilike.ADMISION");
   const { data, count, error } = await query;
   if (error) fallo(ambiente, error);
   return { filas: data, total: count ?? 0 };
+}
+
+/** Las Fuentes que llegaron alguna vez (para el filtro de Procesados), sin las que Eloqua no reemplazó. */
+export async function fuentesRecibidas(ambiente: Ambiente): Promise<string[]> {
+  let valores: string[];
+  if (ambiente === "demo") valores = demoDetalles().map((d) => origenSolicitud(d.solicitud.payload).fuente);
+  else {
+    const { data, error } = await db(ambiente).from("solicitud").select("fuente:payload->>EloquaFuente_c").order("id", { ascending: false }).limit(5000);
+    if (error) fallo(ambiente, error);
+    valores = ((data ?? []) as { fuente: string | null }[]).map((r) => origenSolicitud({ EloquaFuente_c: r.fuente }).fuente);
+  }
+  return [...new Set(valores.filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
 }
 
 /** Los últimos eventos de una solicitud (el más reciente primero), para la tarjeta de su ficha en el lienzo. */

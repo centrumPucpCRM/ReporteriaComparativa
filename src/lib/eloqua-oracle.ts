@@ -484,6 +484,8 @@ export interface InfoFicha {
   recibido: string;
   /** Nota del formulario (en las pruebas dice qué caso es). */
   observacion: string;
+  /** «Más info · WHATSAPP / MÁS INFORMACIÓN»: de dónde viene (formulario, Fuente y Detalle). */
+  origen: string;
 }
 
 export interface Cola {
@@ -512,6 +514,9 @@ export type FilaCola = Pick<Solicitud, "id" | "dni" | "estado" | "paso_actual" |
   programa?: string | null;
   observacion?: string | null;
   correo?: string | null;
+  fuente?: string | null;
+  detalle?: string | null;
+  formulario?: string | null;
   /** Solo en la consulta de archivadas: quién y cuándo (`payload._archivada`). */
   archivada_por?: string | null;
   archivada_en?: string | null;
@@ -544,6 +549,14 @@ export function infoFicha(f: FilaCola): InfoFicha {
     programa: (f.programa ?? de("CTRSalesPrograma_c")).split("::").map((c) => c.trim()).filter(Boolean).join(", "),
     recibido: f.recibido_at,
     observacion: (f.observacion ?? de("CTRObservacion_c")).trim(),
+    origen: (() => {
+      const o = origenSolicitud({
+        EloquaFuente_c: f.fuente ?? de("EloquaFuente_c"),
+        EloquaDetalle_c: f.detalle ?? de("EloquaDetalle_c"),
+        CTREloquaTipoDeFormulario_c: f.formulario ?? de("CTREloquaTipoDeFormulario_c"),
+      });
+      return `${nombreFormulario(o.formulario)} · ${textoOrigen(o)}`;
+    })(),
   };
 }
 
@@ -631,6 +644,42 @@ export function campoPayload(payload: Record<string, unknown>, ...llaves: string
     if (v != null && String(v).trim() !== "") return String(v).trim();
   }
   return "";
+}
+
+/** De dónde viene la solicitud: Fuente y Detalle (van a `CTRFuente_c` / `CTRDetalleDeFuente_c` del lead) y el formulario. */
+export interface OrigenSolicitud {
+  fuente: string;
+  detalle: string;
+  /** `CTREloquaTipoDeFormulario_c`; vacío = MASINFO, igual que al crear el lead. */
+  formulario: "MASINFO" | "ADMISION" | string;
+  campana: string;
+}
+
+/** Un valor que Eloqua no reemplazó («@{C_Sales_cloud_fuente1}@») es que no tenía el dato. */
+const sinResolver = (v: string) => /^@\{[^}]*\}@$/.test(v);
+
+/** Fuente, Detalle, formulario y campaña de una solicitud, para mostrarlos en todo el seguimiento (17/12/2026). */
+export function origenSolicitud(payload: Record<string, unknown>): OrigenSolicitud {
+  const v = (...llaves: string[]) => {
+    const x = campoPayload(payload, ...llaves);
+    return sinResolver(x) ? "" : x;
+  };
+  return {
+    fuente: v("EloquaFuente_c"),
+    detalle: v("EloquaDetalle_c"),
+    formulario: v("CTREloquaTipoDeFormulario_c").toUpperCase() || "MASINFO",
+    campana: v("EloquaUTMCampaignName_c"),
+  };
+}
+
+/** «WHATSAPP / MÁS INFORMACIÓN», o «Sin fuente» si Eloqua no mandó ninguna de las dos. */
+export function textoOrigen(o: Pick<OrigenSolicitud, "fuente" | "detalle">): string {
+  return [o.fuente, o.detalle].filter(Boolean).join(" / ") || "Sin fuente";
+}
+
+/** «Más info» / «Admisión» / el valor tal cual. */
+export function nombreFormulario(formulario: string): string {
+  return formulario === "MASINFO" ? "Más info" : formulario === "ADMISION" ? "Admisión" : formulario;
 }
 
 /**

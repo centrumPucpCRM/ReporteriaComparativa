@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { etiquetaPaso, formatoFecha, type DetalleSolicitud } from "@/lib/eloqua-oracle";
+import { etiquetaPaso, formatoFecha, nombreFormulario, origenSolicitud, type DetalleSolicitud } from "@/lib/eloqua-oracle";
 import { leerAmbiente, obtenerDetalle } from "../../_lib/repo";
 import { descartarSolicitudes, reintentarSolicitudes } from "../../actions";
 import { BotonAccion } from "../../_components/controles";
@@ -107,6 +107,18 @@ export default async function SolicitudPage({ params }: { params: Promise<{ id: 
             <Tarjeta className="p-5">
               <h3 className="mb-3 font-bold text-gray-900">Datos</h3>
               <dl className="grid grid-cols-2 gap-3">
+                {(() => {
+                  // De dónde viene el lead: lo mismo que se escribe en CTRFuente_c / CTRDetalleDeFuente_c (17/12/2026).
+                  const o = origenSolicitud(detalle.solicitud.payload ?? {});
+                  return (
+                    <>
+                      <Dato label="Fuente">{o.fuente || "—"}</Dato>
+                      <Dato label="Detalle de la fuente">{o.detalle || "—"}</Dato>
+                      <Dato label="Formulario">{nombreFormulario(o.formulario)}</Dato>
+                      <Dato label="Campaña (UTM)">{o.campana || "—"}</Dato>
+                    </>
+                  );
+                })()}
                 <Dato label="Contacto (party number)">{detalle.solicitud.contacto_party_number ?? "—"}</Dato>
                 <Dato label="Contacto (party id)">{detalle.solicitud.contacto_party_id ?? "—"}</Dato>
                 <Dato label="Intentos">{detalle.solicitud.intentos}</Dato>

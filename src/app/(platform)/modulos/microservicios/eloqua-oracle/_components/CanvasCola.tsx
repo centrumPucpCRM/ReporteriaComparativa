@@ -505,6 +505,7 @@ function tarjetaFicha(id: number, dni: string, i: InfoFicha, estado: string, mot
     lineas: [
       `DNI ${dni || "—"}${i.correo ? ` · ${recorta(i.correo, 40)}` : ""}`,
       ...(i.programa ? [`Programa: ${recorta(i.programa, 70)}`] : []),
+      ...(i.origen ? [`Origen: ${recorta(i.origen, 70)}`] : []),
       estado,
       ...(motivo ? [recorta(motivo.replace(/\s+/g, " "), 60)] : []),
       ...(i.observacion ? [recorta(i.observacion, 60)] : []),

@@ -5,6 +5,9 @@ import {
   campoPayload,
   etiquetaPaso,
   formatoFecha,
+  nombreFormulario,
+  origenSolicitud,
+  textoOrigen,
   type EstadoSolicitud,
   type Solicitud,
   type SolicitudPrograma,
@@ -78,6 +81,7 @@ export function TablaSolicitudes({
               <th className="px-4 py-3">DNI</th>
               <th className="hidden md:table-cell px-4 py-3">Contacto</th>
               <th className="px-4 py-3">Programas</th>
+              <th className="px-4 py-3">Origen</th>
               <th className="px-4 py-3">Estado</th>
               <th className="hidden lg:table-cell px-4 py-3">Paso / motivo</th>
             </tr>
@@ -112,6 +116,9 @@ export function TablaSolicitudes({
                   </div>
                 </td>
                 <td className="px-4 py-3">
+                  <Origen payload={s.payload} />
+                </td>
+                <td className="px-4 py-3">
                   <EstadoBadge estado={s.estado} />
                   {mostrarResuelta && s.resuelta_por_id && (
                     <div className="mt-1 text-xs text-emerald-700">
@@ -136,13 +143,24 @@ export function TablaSolicitudes({
             ))}
             {!filas.length && (
               <tr>
-                <td colSpan={7} className="px-4 py-10 text-center text-gray-500">{vacio}</td>
+                <td colSpan={8} className="px-4 py-10 text-center text-gray-500">{vacio}</td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
     </Tarjeta>
+  );
+}
+
+/** Fuente / Detalle y formulario de la solicitud: de dónde viene el lead. */
+export function Origen({ payload }: { payload: Record<string, unknown> }) {
+  const o = origenSolicitud(payload ?? {});
+  return (
+    <div className="flex flex-col gap-0.5" title={o.campana ? `Campaña: ${o.campana}` : undefined}>
+      <span className={`whitespace-nowrap text-xs font-semibold ${o.fuente || o.detalle ? "text-gray-800" : "text-gray-400"}`}>{textoOrigen(o)}</span>
+      <span className="text-xs text-gray-500">{nombreFormulario(o.formulario)}</span>
+    </div>
   );
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ETAPAS, PASOS, etapaDe, infoFicha, resumenEvento, tipoAccionDePayload } from "./eloqua-oracle";
+import { ETAPAS, PASOS, etapaDe, infoFicha, nombreFormulario, origenSolicitud, resumenEvento, textoOrigen, tipoAccionDePayload } from "./eloqua-oracle";
 
 describe("ETAPAS: la vista principal del lienzo", () => {
   it("son 5", () => assert.equal(ETAPAS.length, 5));
@@ -26,11 +26,35 @@ describe("tarjeta de la ficha en el lienzo", () => {
   });
   it("datos básicos de la fila: nombre, programas y nota, desde los campos sueltos o el payload", () => {
     const base = { id: 1, dni: "73040421", estado: "PENDIENTE" as const, paso_actual: null, error_paso: null, error_motivo: null, recibido_at: "2026-12-03T14:00:00Z" };
-    assert.deepEqual(infoFicha({ ...base, nombre: "Andre", apellido: "Zambrano  Cueva", programa: "111::222", observacion: " Caso 01 " }), { nombre: "Andre Zambrano Cueva", correo: "", programa: "111, 222", recibido: base.recibido_at, observacion: "Caso 01" });
+    assert.deepEqual(infoFicha({ ...base, nombre: "Andre", apellido: "Zambrano  Cueva", programa: "111::222", observacion: " Caso 01 " }), { nombre: "Andre Zambrano Cueva", correo: "", programa: "111, 222", recibido: base.recibido_at, observacion: "Caso 01", origen: "Más info · Sin fuente" });
     assert.equal(infoFicha({ ...base, payload: { FirstName: "Sofía", LastName: "Demo" } }).nombre, "Sofía Demo");
     assert.equal(infoFicha({ ...base, correo: " a@b.pe " }).correo, "a@b.pe");
     assert.equal(infoFicha({ ...base, payload: { EmailAddress: "c@d.pe" } }).correo, "c@d.pe");
     assert.equal(infoFicha(base).nombre, "Sin nombre");
+    assert.equal(infoFicha({ ...base, fuente: "WHATSAPP", detalle: "MÁS INFORMACIÓN ", formulario: null }).origen, "Más info · WHATSAPP / MÁS INFORMACIÓN");
+    assert.equal(infoFicha({ ...base, payload: { EloquaFuente_c: "PAGINA_WEB", CTREloquaTipoDeFormulario_c: "ADMISION" } }).origen, "Admisión · PAGINA_WEB");
+  });
+});
+
+describe("origenSolicitud: de dónde viene la solicitud", () => {
+  it("lee Fuente, Detalle, formulario y campaña; sin formulario es MASINFO", () => {
+    assert.deepEqual(origenSolicitud({ EloquaFuente_c: " WHATSAPP", EloquaDetalle_c: "MÁS INFORMACIÓN ", EloquaUTMCampaignName_c: "MBA 26-3" }), {
+      fuente: "WHATSAPP",
+      detalle: "MÁS INFORMACIÓN",
+      formulario: "MASINFO",
+      campana: "MBA 26-3",
+    });
+    assert.equal(origenSolicitud({ CTREloquaTipoDeFormulario_c: "admision" }).formulario, "ADMISION");
+  });
+  it("trata como vacío lo que Eloqua no reemplazó (@{…}@)", () => {
+    const o = origenSolicitud({ EloquaFuente_c: "@{C_Sales_cloud_fuente1}@", EloquaDetalle_c: "@{C_Sales___Cloud___Detalle1}@ ", CTREloquaTipoDeFormulario_c: "@{C_Tipo_de_Formulario1}@" });
+    assert.deepEqual(o, { fuente: "", detalle: "", formulario: "MASINFO", campana: "" });
+    assert.equal(textoOrigen(o), "Sin fuente");
+  });
+  it("arma el texto y el nombre del formulario", () => {
+    assert.equal(textoOrigen({ fuente: "PAUTA", detalle: "" }), "PAUTA");
+    assert.equal(nombreFormulario("ADMISION"), "Admisión");
+    assert.equal(nombreFormulario("OTRO"), "OTRO");
   });
 });
 
