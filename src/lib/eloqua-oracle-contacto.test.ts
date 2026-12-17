@@ -7,6 +7,7 @@ import {
   NOTA_SOAP,
   camposCrearContacto,
   escribirConRespaldo,
+  companiaDelContacto,
   culpable,
   datosContactoDeSolicitud,
   escribirCambios,
@@ -92,6 +93,31 @@ describe("datosContactoDeSolicitud", () => {
     assert.equal(rucDelContacto({ ruc: "@{C_AD_RUC_NIT}@", CTRRUC_c: "@{C_AD_RUC_NIT}@" }), "");
     assert.equal(rucDelContacto({ CTRRUC_c: "2015594" }), "");
     assert.equal(datosContactoDeSolicitud({ PersonDEO_CTRRUC_c: "basura" }, "73040421", null, null).extras?.PersonDEO_CTRRUC_c, undefined);
+  });
+  it("Compañía = «Empresa - RUC»: razón social de SUNAT si el RUC se validó; si no, lo escrito sin el RUC pegado", () => {
+    const validado = { _identidad: { ruc: "20414766308", ruc_validado: true, razon_social: "SODEXO PERU S.A.C." } };
+    // Casos reales de Prod (17/12/2026).
+    assert.equal(companiaDelContacto({ empresa: "Sodexo - 20414766308", CTRRUC_c: "20414766308 ", ...validado }), "SODEXO PERU S.A.C. - 20414766308");
+    assert.equal(companiaDelContacto({ empresa: "Sodexo - 20414766308", CTRRUC_c: "20414766308 " }), "Sodexo - 20414766308");
+    assert.equal(companiaDelContacto({ empresa: "flexo Navarrete", CTRRUC_c: "20609717697 " }), "flexo Navarrete - 20609717697");
+    assert.equal(companiaDelContacto({ empresa: "SOLER PALAU PERU/20566343631", CTRRUC_c: " " }), "SOLER PALAU PERU - 20566343631");
+    assert.equal(companiaDelContacto({ empresa: "INTERBANK/", CTRRUC_c: " " }), "INTERBANK");
+    assert.equal(companiaDelContacto({ empresa: "Petroperu S.A. ", CTRRUC_c: " " }), "Petroperu S.A.");
+    // La razón social oficial solo si es del mismo RUC.
+    assert.equal(companiaDelContacto({ empresa: "PUCP", CTRRUC_c: "20155945860", _identidad: { ruc: "20155945860", ruc_validado: true, razon_social: "PONTIFICIA UNIVERSIDAD CATOLICA DEL PERU" } }), "PONTIFICIA UNIVERSIDAD CATOLICA DEL PERU - 20155945860");
+    // Sin nombre, o sin reemplazar por Eloqua: no se escribe (no borra lo que haya).
+    assert.equal(companiaDelContacto({ empresa: "@{C_Company}@", CTRRUC_c: "@{C_AD___RUC___NIT_de_la_Empresa1}@ " }), "");
+    assert.equal(companiaDelContacto({ CTRRUC_c: "20155945860" }), "");
+    assert.equal(companiaDelContacto({ empresa: "20155945860" }), "");
+    // 80 caracteres como máximo: se recorta el nombre, nunca el RUC.
+    const largo = companiaDelContacto({ empresa: "A".repeat(120), CTRRUC_c: "20155945860" });
+    assert.equal(largo.length, 80);
+    assert.ok(largo.endsWith(" - 20155945860"));
+    // Va al contacto y al plan de actualización.
+    const d = datosContactoDeSolicitud({ empresa: "BCP - 20100047218", CTRRUC_c: "20100047218 " }, "73040421", null, null);
+    assert.equal(d.extras?.PersonDEO_CTRCompania_c, "BCP - 20100047218");
+    assert.equal(planActualizarContacto(contacto(), d).campos.PersonDEO_CTRCompania_c, "BCP - 20100047218");
+    assert.equal(datosContactoDeSolicitud({}, "73040421", null, null).extras?.PersonDEO_CTRCompania_c, undefined);
   });
   it("al crear, el tipo queda fijo en Cliente potencial (ZCA_PROSPECT); al actualizar no se toca", () => {
     const d = datosContactoDeSolicitud({}, "73040421", null, null);

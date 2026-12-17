@@ -66,6 +66,8 @@ export const CAMPOS_CONTACTO_EXTRA: CampoContactoExtra[] = [
   { llave: "JobTitle", etiqueta: "Cargo", tipo: "texto" },
   /** Sale de `CTRRUC_c` / `ruc` del payload (ver `rucDelContacto`), no de una llave propia. Además va a la cuenta. */
   { llave: "PersonDEO_CTRRUC_c", etiqueta: "RUC", tipo: "texto" },
+  /** «Empresa - RUC», armado en el servicio (ver `companiaDelContacto`); Eloqua no manda esta llave. */
+  { llave: "PersonDEO_CTRCompania_c", etiqueta: "Compañía", tipo: "texto" },
   { llave: "PersonDEO_CTRAniosdeexperiencia_c", etiqueta: "Años de experiencia", tipo: "entero" },
   { llave: "PersonDEO_CTRSalarioMedioAnualWeb_c", etiqueta: "Salario medio anual", tipo: "entero" },
   { llave: "PersonDEO_CTRExalumno_c", etiqueta: "¿Estudió en PUCP o CENTRUM?", tipo: "booleano" },

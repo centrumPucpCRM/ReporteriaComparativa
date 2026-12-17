@@ -156,6 +156,30 @@ export function rucDelContacto(payload: Record<string, unknown>): string {
   return /^\d{11}$/.test(ruc) ? ruc : "";
 }
 
+/** Largo máximo de «Compañía» (`PersonDEO_CTRCompania_c`) en Oracle. */
+export const LARGO_COMPANIA = 80;
+
+/**
+ * «Compañía» del contacto (`PersonDEO_CTRCompania_c`, texto libre), como pidió Isidoro el 17/12/2026: «Empresa - RUC».
+ * El campo Empresa del CRM es la cuenta (la oficial); este es el texto. Con RUC validado, la razón social de SUNAT;
+ * si no, la empresa que escribió la persona, sin el RUC que Eloqua a veces le pega («BCP - 2010…», «X/2056…»).
+ * Sin RUC en sus campos se usa el de 11 dígitos que venga pegado al nombre. Sin nombre no se escribe (vacío = no
+ * borra). Si pasa de 80 caracteres se recorta el nombre, nunca el RUC.
+ */
+export function companiaDelContacto(payload: Record<string, unknown>): string {
+  const i = (payload._identidad && typeof payload._identidad === "object" ? payload._identidad : {}) as Record<string, unknown>;
+  const escrita = campoPayload(payload, "empresa", "razon_social", "CTRCompania_c");
+  const limpia = /^@\{[^}]*\}@$/.test(escrita) ? "" : escrita;
+  const pegado = limpia.match(/(?:^|[\s\-–/|:])(\d{11})\s*$/)?.[1] ?? "";
+  const ruc = rucDelContacto(payload) || pegado;
+  const oficial = i.ruc_validado === true && t(i.ruc) === ruc ? t(i.razon_social) : "";
+  const nombre = (oficial || limpia.replace(/\s*[-–/|:]*\s*\d{11}\s*$/, "").replace(/[\s\-–/|:]+$/, "")).replace(/\s+/g, " ").trim();
+  if (!nombre) return "";
+  if (!ruc) return nombre.slice(0, LARGO_COMPANIA).trim();
+  const sufijo = ` - ${ruc}`;
+  return `${nombre.slice(0, LARGO_COMPANIA - sufijo.length).trim()}${sufijo}`;
+}
+
 /** Datos del contacto de una solicitud: el payload de Eloqua y, si pasó, lo que dejó la identidad (`_identidad`). */
 export function datosContactoDeSolicitud(payload: Record<string, unknown>, dni: string, correoValido: boolean | null, telefonoValido: boolean | null): DatosContacto {
   const i = (payload._identidad && typeof payload._identidad === "object" ? payload._identidad : {}) as Record<string, unknown>;
@@ -170,6 +194,9 @@ export function datosContactoDeSolicitud(payload: Record<string, unknown>, dni: 
   const rucContacto = rucDelContacto(payload);
   delete extras.PersonDEO_CTRRUC_c;
   if (rucContacto) extras.PersonDEO_CTRRUC_c = rucContacto;
+  const compania = companiaDelContacto(payload);
+  delete extras.PersonDEO_CTRCompania_c;
+  if (compania) extras.PersonDEO_CTRCompania_c = compania;
   return {
     dni: normalizarDni(t(i.dni) || dni),
     nombres: validada ? t(i.nombres) : t(payload.FirstName),
