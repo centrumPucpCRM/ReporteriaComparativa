@@ -34,6 +34,8 @@ export interface AvisoAsesor {
     sinConversacion?: string | null;
     /** El lead estaba dado de baja y se actualizó. */
     dadoDeBaja?: boolean;
+    /** El lead ya era oportunidad (CONVERTED) y se actualizó: Oracle no deja crear otro del programa. */
+    convertido?: boolean;
   };
   contactabilidad?: Contactabilidad | null;
   /** Últimos leads del contacto (el más reciente primero), para la tabla «Últimos 5 leads». */
@@ -197,6 +199,7 @@ export function frasesResumen(a: AvisoAsesor): string[] {
     );
   }
   if (c.dadoDeBaja) f.push("Su lead de este programa estaba dado de baja y se volvió a activar con esta nueva solicitud.");
+  if (c.convertido) f.push("Su lead de este programa ya es una oportunidad: se actualizó con esta nueva solicitud, sin crear otro.");
   return f;
 }
 
@@ -229,6 +232,7 @@ export function etiquetasInfo(a: AvisoAsesor): string[] {
   if (c?.conversacionInfobip) x.push(a.accion === "CREADO" ? "Saludo enviado por WhatsApp" : "Ya tiene chat de WhatsApp");
   x.push(a.accion === "CREADO" ? "Lead nuevo" : "Volvió a escribir");
   if (c?.dadoDeBaja) x.push("Lead reactivado");
+  if (c?.convertido) x.push("Ya es oportunidad");
   return x;
 }
 

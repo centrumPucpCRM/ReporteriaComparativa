@@ -315,9 +315,13 @@ export async function listarSolicitudes(
   if (f.paso) query = query.eq("error_paso", f.paso);
   if (b) query = query.or(b.filtro);
   if (f.fuente) query = query.eq("payload->>EloquaFuente_c", f.fuente);
-  // Sin tipo de formulario es MASINFO (así se crea el lead); varios .or() se combinan con Y.
-  if (f.formulario === "ADMISION") query = query.ilike("payload->>CTREloquaTipoDeFormulario_c", "ADMISION");
-  if (f.formulario === "MASINFO") query = query.or("payload->>CTREloquaTipoDeFormulario_c.is.null,payload->>CTREloquaTipoDeFormulario_c.not.ilike.ADMISION");
+  // Sin tipo, el Detalle decide (formularioDePayload): «ADMISIÓN» es admisión aunque el tipo venga vacío.
+  if (f.formulario === "ADMISION") query = query.or("payload->>CTREloquaTipoDeFormulario_c.ilike.ADMISION,payload->>EloquaDetalle_c.ilike.*ADMISI*");
+  if (f.formulario === "MASINFO") {
+    query = query
+      .or("payload->>CTREloquaTipoDeFormulario_c.is.null,payload->>CTREloquaTipoDeFormulario_c.not.ilike.ADMISION")
+      .or("payload->>EloquaDetalle_c.is.null,payload->>EloquaDetalle_c.not.ilike.*ADMISI*");
+  }
   const { data, count, error } = await query;
   if (error) fallo(ambiente, error);
   return { filas: data, total: count ?? 0 };

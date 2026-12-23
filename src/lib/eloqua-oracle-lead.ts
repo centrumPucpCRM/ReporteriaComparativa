@@ -10,16 +10,23 @@
  * Los datos del cliente en el lead (documento, nombre, cartera, JP, territorio…) los completa Oracle.
  *
  * Un lead dado de baja (RETIRED) del mismo programa SÍ cuenta como existente (22/11/2026): se actualiza y sigue con
- * su dueño. Además Oracle no deja crear otro lead del mismo programa («El postulante ya está registrado…»). Solo un
- * lead CONVERTED (ya pasó a oportunidad) no cuenta. Las marcas correo_valido / telefono_valido todavía no tienen
+ * su dueño. Además Oracle no deja crear otro lead del mismo programa («El postulante ya está registrado…»). Lo mismo
+ * con uno CONVERTED (ya pasó a oportunidad, 23/12/2026): Oracle rechazó crear otro las 5 veces (#143, #154), así que
+ * si es el único se actualiza con su mismo dueño. Las marcas correo_valido / telefono_valido todavía no tienen
  * campo en Oracle.
  */
-import { CAMPOS_ELOQUA, campoPayload } from "@/lib/eloqua-oracle";
+import { CAMPOS_ELOQUA, campoPayload, formularioDePayload } from "@/lib/eloqua-oracle";
 import type { EventoPaso } from "@/lib/identidad/pasos";
 import { actualizarLeadOracle, crearActividadOracle, crearLeadOracle, leadsDeContactoYPrograma, type LeadResumen } from "@/lib/oracle-crm";
 
-/** Estados de lead cerrados: una nueva solicitud crea otro lead. RETIRED (dado de baja) no: ese se actualiza. */
-const ESTADOS_CERRADOS = ["CONVERTED"];
+/**
+ * El lead del programa que se actualiza: primero uno vigente; si no, el dado de baja (RETIRED) más reciente; si no, el
+ * convertido (CONVERTED) más reciente. Oracle no deja crear otro lead del programa mientras exista uno en cualquiera de
+ * esos estados. `leads` viene del más reciente al más antiguo.
+ */
+export function leadQueSeActualiza(leads: LeadResumen[]): LeadResumen | undefined {
+  return leads.find((l) => l.estado !== "RETIRED" && l.estado !== "CONVERTED") ?? leads.find((l) => l.estado === "RETIRED") ?? leads.find((l) => l.estado === "CONVERTED");
+}
 
 /** Llaves de Eloqua (Y/N) que van a booleanos obligatorios del lead. */
 const BOOLEANOS = new Set(["CTRAsistoACharla_c", "CTRContactadoPorCallCenter_c"]);
@@ -55,6 +62,9 @@ export function camposLeadDePayload(payload: Record<string, unknown>, conDefault
       if (f) out[c.lead] = f;
     } else out[c.lead] = v;
   }
+  // Sin tipo de formulario, el Detalle dice cuál es: un «ADMISIÓN» no se crea ni se deja como MASINFO.
+  const formulario = formularioDePayload(payload);
+  if (out.CTREloquaOPFormulario_c || formulario === "ADMISION") out.CTREloquaOPFormulario_c = formulario;
   return conDefaults ? { ...DEFAULTS, ...out } : out;
 }
 
@@ -66,15 +76,14 @@ export async function existeLead(contactoPartyId: string, codigoCrm: string): Pr
   const t0 = Date.now();
   try {
     const leads = await leadsDeContactoYPrograma(contactoPartyId, codigoCrm);
-    // Primero uno vigente; si solo hay dados de baja, el más reciente de ellos (Oracle no deja crear otro).
-    const abierto = leads.find((l) => !ESTADOS_CERRADOS.includes(l.estado) && l.estado !== "RETIRED") ?? leads.find((l) => l.estado === "RETIRED");
-    const cerrados = leads.filter((l) => ESTADOS_CERRADOS.includes(l.estado)).map((l) => ({ LeadNumber: l.leadNumber, estado: l.estado }));
+    const abierto = leadQueSeActualiza(leads);
     const detalle: Record<string, unknown> = {
       contacto_party_id: contactoPartyId,
       codigo_crm: codigoCrm,
       existe: !!abierto,
-      ...(abierto ? { LeadNumber: abierto.leadNumber, estado: abierto.estado, dueño: abierto.ownerPartyNumber, ...(abierto.estado === "RETIRED" ? { dado_de_baja: true, nota_baja: "Estaba dado de baja: cuenta como existente y se actualiza con su mismo dueño" } : {}) } : {}),
-      ...(cerrados.length ? { cerrados, nota: "Los leads CONVERTED no cuentan: se crea uno nuevo" } : {}),
+      ...(abierto ? { LeadNumber: abierto.leadNumber, estado: abierto.estado, dueño: abierto.ownerPartyNumber } : {}),
+      ...(abierto?.estado === "RETIRED" ? { dado_de_baja: true, nota_baja: "Estaba dado de baja: cuenta como existente y se actualiza con su mismo dueño" } : {}),
+      ...(abierto?.estado === "CONVERTED" ? { convertido: true, nota: "Ya es oportunidad: Oracle no deja crear otro lead del programa, así que se actualiza este con su mismo dueño" } : {}),
     };
     return {
       evento: { paso: "EXISTE_LEAD", resultado: "OK", duracion_ms: Date.now() - t0, detalle },

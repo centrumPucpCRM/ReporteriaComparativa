@@ -18,7 +18,7 @@ import { actualizarContacto, crearContacto, datosContactoDeSolicitud, type Datos
 import { unificarContactos, type RegistroDuplicado } from "@/lib/eloqua-oracle-unificar";
 import { actualizarLead, crearLead, existeLead } from "@/lib/eloqua-oracle-lead";
 import { ventaActiva } from "@/lib/infobip-ext-venta-activa";
-import { campoPayload } from "@/lib/eloqua-oracle";
+import { campoPayload, formularioDePayload } from "@/lib/eloqua-oracle";
 import { correoAsesor, enlaceConversacionInfobip, enlaceLeadCrm, motivoSinChat, origenDe } from "@/lib/eloqua-oracle-aviso-asesor";
 import { calcularContactabilidad } from "@/lib/contactabilidad";
 import { enviarCorreoSmtp } from "@/lib/correo-smtp";
@@ -178,14 +178,14 @@ export async function ejecutarFlujoReal(e: EntradaFlujoReal, o: ObservadorFlujo)
     emitir(existe.evento);
     if ("error" in existe.salida) return detener("EXISTE_LEAD", existe.salida.error);
 
-    let lead: { leadId: string; leadNumber: string; ownerId: string; rdvPartyNumber: string; accion: "CREADO" | "ACTUALIZADO"; via?: string; correoRegla?: string; dadoDeBaja?: boolean };
+    let lead: { leadId: string; leadNumber: string; ownerId: string; rdvPartyNumber: string; accion: "CREADO" | "ACTUALIZADO"; via?: string; correoRegla?: string; dadoDeBaja?: boolean; convertido?: boolean };
     if (existe.salida.existe) {
       const l = existe.salida.lead;
       o.inicio("ACTUALIZAR_LEAD");
       const u = await actualizarLead(l, payloadLead);
       emitir(u.evento);
       if (!u.ok) return detener("ACTUALIZAR_LEAD", "Oracle rechazó la actualización del lead");
-      lead = { leadId: l.leadId, leadNumber: l.leadNumber, ownerId: l.ownerId, rdvPartyNumber: l.ownerPartyNumber, accion: "ACTUALIZADO", dadoDeBaja: l.estado === "RETIRED" };
+      lead = { leadId: l.leadId, leadNumber: l.leadNumber, ownerId: l.ownerId, rdvPartyNumber: l.ownerPartyNumber, accion: "ACTUALIZADO", dadoDeBaja: l.estado === "RETIRED", convertido: l.estado === "CONVERTED" };
     } else {
       o.inicio("OBTENER_RDV");
       const rdv = await obtenerRdv(codigoCrm, contacto.partyNumber, { tipoAccion: e.tipoAccion, rdvLink: e.rdvLink });
@@ -261,7 +261,7 @@ export async function ejecutarFlujoReal(e: EntradaFlujoReal, o: ObservadorFlujo)
         },
         payload: payloadLead,
         contactoPartyId: contacto.partyId,
-        contacto: { telefonoValido: e.telefonoValido ?? null, correoValido: e.correoValido, identidadValidada: !!e.identidad, conversacionInfobip: r.conversationId, sinConversacion, dadoDeBaja: lead.dadoDeBaja },
+        contacto: { telefonoValido: e.telefonoValido ?? null, correoValido: e.correoValido, identidadValidada: !!e.identidad, conversacionInfobip: r.conversationId, sinConversacion, dadoDeBaja: lead.dadoDeBaja, convertido: lead.convertido },
       }),
     );
   }
@@ -297,7 +297,7 @@ async function avisarAsesor(a: {
   cliente: { nombre: string; dni: string; correo: string; celular: string; empresa: string; ruc: string; tipoDocumento: string };
   payload: Record<string, unknown>;
   contactoPartyId: string;
-  contacto: { telefonoValido: boolean | null; correoValido: boolean | null; identidadValidada: boolean; conversacionInfobip: string | null; sinConversacion?: string | null; dadoDeBaja?: boolean };
+  contacto: { telefonoValido: boolean | null; correoValido: boolean | null; identidadValidada: boolean; conversacionInfobip: string | null; sinConversacion?: string | null; dadoDeBaja?: boolean; convertido?: boolean };
 }): Promise<EventoPaso> {
   const t0 = Date.now();
   const paso = "NOTIFICAR_CORREO" as const;
@@ -332,7 +332,7 @@ async function avisarAsesor(a: {
     leadNumber: a.lead.leadNumber,
     cliente: a.cliente,
     origen: origenDe(a.payload),
-    formulario: campoPayload(a.payload, "CTREloquaTipoDeFormulario_c"),
+    formulario: formularioDePayload(a.payload),
   });
   // Fuera de Prod el asunto dice a quién le habría llegado, para revisar la asignación sin escribirle al asesor.
   const asunto = prueba ? `[PRUEBA · para ${nombre || "asesor sin nombre"} <${correoAsesorReal || "sin correo"}>] ${m.asunto}` : m.asunto;

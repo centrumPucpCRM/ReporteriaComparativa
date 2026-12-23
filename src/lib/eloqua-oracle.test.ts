@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ETAPAS, PASOS, etapaDe, infoFicha, nombreFormulario, origenSolicitud, resumenEvento, textoOrigen, tipoAccionDePayload } from "./eloqua-oracle";
+import { ETAPAS, PASOS, etapaDe, infoFicha, nombreFormulario, origenSolicitud, resumenEvento, textoOrigen, tipoAccionDePayload, formularioDePayload } from "./eloqua-oracle";
 
 describe("ETAPAS: la vista principal del lienzo", () => {
   it("son 5", () => assert.equal(ETAPAS.length, 5));
@@ -50,6 +50,14 @@ describe("origenSolicitud: de dónde viene la solicitud", () => {
     const o = origenSolicitud({ EloquaFuente_c: "@{C_Sales_cloud_fuente1}@", EloquaDetalle_c: "@{C_Sales___Cloud___Detalle1}@ ", CTREloquaTipoDeFormulario_c: "@{C_Tipo_de_Formulario1}@" });
     assert.deepEqual(o, { fuente: "", detalle: "", formulario: "MASINFO", campana: "" });
     assert.equal(textoOrigen(o), "Sin fuente");
+  });
+  it("sin tipo de formulario, el Detalle dice si es admisión (webhooks de admisión, 23/12/2026)", () => {
+    assert.equal(formularioDePayload({ CTREloquaTipoDeFormulario_c: "", EloquaDetalle_c: "ADMISIÓN" }), "ADMISION");
+    assert.equal(formularioDePayload({ EloquaDetalle_c: "MÁS INFORMACIÓN " }), "MASINFO");
+    assert.equal(formularioDePayload({ CTREloquaTipoDeFormulario_c: "MASINFO", EloquaDetalle_c: "ADMISIÓN" }), "MASINFO");
+    assert.equal(formularioDePayload({ CTREloquaTipoDeFormulario_c: "@{C_Tipo1}@", EloquaDetalle_c: "Admision" }), "ADMISION");
+    assert.equal(formularioDePayload({ EloquaDetalle_c: "IN LEAD ADS" }), "MASINFO");
+    assert.equal(infoFicha({ id: 1, dni: "12345678", estado: "ERROR", paso_actual: null, error_paso: null, error_motivo: null, recibido_at: "2026-12-20T14:41:00Z", fuente: "EMAIL_DIRECTO", detalle: "ADMISIÓN", formulario: "" }).origen, "Admisión · EMAIL_DIRECTO / ADMISIÓN");
   });
   it("arma el texto y el nombre del formulario", () => {
     assert.equal(textoOrigen({ fuente: "PAUTA", detalle: "" }), "PAUTA");

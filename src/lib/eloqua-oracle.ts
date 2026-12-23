@@ -140,7 +140,7 @@ export const CAMPOS_ELOQUA = {
   ],
   lead: [
     { llave: "CTREloquaFechaDeCharla_c", lead: "CTRFechaCharla_c" },
-    { llave: "CTREloquaTipoDeFormulario_c", lead: "CTREloquaOPFormulario_c", nota: "Default MASINFO" },
+    { llave: "CTREloquaTipoDeFormulario_c", lead: "CTREloquaOPFormulario_c", nota: "Si viene vacío, sale del Detalle (ADMISIÓN → ADMISION); si no, MASINFO" },
     { llave: "EloquaUTMCampaignSource_c", lead: "CTRUTMCampaignSource_c" },
     { llave: "EloquaUTMCampaignMedium_c", lead: "CTRUTMCampaignMedium_c" },
     { llave: "EloquaUTMCampaignName_c", lead: "CTRUTMCampaignName_c" },
@@ -325,7 +325,7 @@ export const DESCRIPCION_PASO: Record<PasoId, string> = {
     "Solo si el DNI no existe. 1) Crea la persona por SOAP (PersonService.createPerson): nombre oficial completo en Nombres y un espacio en Apellido paterno (sin identidad validada, el de Eloqua), documento y su tipo, y fecha de nacimiento (la del formulario o 2000-01-01; Oracle la exige). Por REST no se puede: la validación de Oracle rechaza todo contacto nuevo con documento. 2) Por REST escribe el resto: correo y celular solo si pasaron la prueba, país (PE si no vino), los campos del formulario y la cuenta del RUC validado (la cuenta con ese RUC, la más antigua, o se crea). Si Oracle rechaza un campo, los demás se guardan y la tabla del evento explica cuál y por qué. Antes apaga CTREloquaControlDeActualizacion_c si quedó activa. Actualizar contacto queda omitido y sigue con ¿Existe lead?",
   ACTUALIZAR_CONTACTO:
     "El contacto ya existe. DNI y nombre: si en Oracle ya están bloqueados no se tocan; si no, y esta solicitud los validó, se escribe el nombre oficial completo en Nombres y un espacio en Apellido paterno. Correo y celular: solo los que pasaron la prueba y si son distintos; nunca pisa un dato con uno inválido. Campos del formulario (fecha de nacimiento, país, formación, cargo, casillas…): gana lo más reciente; uno que no vino no borra nada; los de lista se validan contra la lista de Oracle. Con RUC validado, la cuenta pasa a la del RUC (la más antigua con ese RUC, o se crea). Solo se envía lo que cambió; si Oracle rechaza un campo, los demás se guardan y la tabla del evento explica cuál y por qué (falla de DNI, nombre o cuenta = ERROR; de los demás = OK con observaciones). Si a Eloqua le falta un campo (o vino inválido), lo recupera del contacto en Oracle y el resto del flujo usa ese valor, salvo que el contacto haya marcado «No deseo más información» por ese canal: correo (DoNotEmailFlag) o teléfono (DoNotCallFlag); si marcó no contactar (DoNotContactFlag), no se recupera ninguno. Si no hay nada distinto no escribe. El bloqueo que respeta es CTRBloquearDatosPersonales_c; las marcas de validación aún no existen en Oracle. Manda CTREloquaControlDeActualizacion_c = false para que el trigger viejo no cree leads.",
-  EXISTE_LEAD: "¿Ya hay un lead abierto del contacto para este programa (CustomerId + CTRProductoAsociado_Id_c)? Sí → se actualiza. No → se crea. Un lead dado de baja (RETIRED) sí cuenta: se actualiza y sigue con su mismo dueño (Oracle no deja crear otro del mismo programa). Solo uno CONVERTED (ya es oportunidad) no cuenta: se crea uno nuevo.",
+  EXISTE_LEAD: "¿Ya hay un lead abierto del contacto para este programa (CustomerId + CTRProductoAsociado_Id_c)? Sí → se actualiza. No → se crea. Un lead dado de baja (RETIRED) sí cuenta: se actualiza y sigue con su mismo dueño (Oracle no deja crear otro del mismo programa). Uno CONVERTED (ya es oportunidad) también cuenta si es el único: Oracle tampoco deja crear otro, así que se actualiza con su mismo dueño.",
   OBTENER_RDV: "Regla de ventas: con el programa y el contacto decide el vendedor por historial o ruleta, con territorios y carteras de los Excel de S3, y esfuerzo y prioridades de Supabase. Solo calcula, no escribe nada. Si no puede leer el historial del contacto, falla en vez de mandarlo a ruleta. El OwnerId se busca en Oracle con su partyNumber.",
   REGLA_VENDEDORES: "Toma los vendedores del territorio del programa y separa a los que están de vacaciones (de ahí sale el texto de la actividad). Si el programa no tiene territorio, se detiene.",
   REGLA_HISTORIAL: "Trae los leads del contacto del último año, del más nuevo al más antiguo. Si Oracle no responde, falla en vez de mandarlo a ruleta.",
@@ -650,13 +650,29 @@ export function campoPayload(payload: Record<string, unknown>, ...llaves: string
 export interface OrigenSolicitud {
   fuente: string;
   detalle: string;
-  /** `CTREloquaTipoDeFormulario_c`; vacío = MASINFO, igual que al crear el lead. */
+  /** `formularioDePayload`: el tipo si vino; si no, lo que dice el Detalle; si tampoco, MASINFO. */
   formulario: "MASINFO" | "ADMISION" | string;
   campana: string;
 }
 
 /** Un valor que Eloqua no reemplazó («@{C_Sales_cloud_fuente1}@») es que no tenía el dato. */
 const sinResolver = (v: string) => /^@\{[^}]*\}@$/.test(v);
+
+/**
+ * Tipo de formulario de una solicitud: `CTREloquaTipoDeFormulario_c` si vino; si no, el Detalle de la fuente
+ * («ADMISIÓN» → ADMISION, «MÁS INFORMACIÓN» → MASINFO); si tampoco, MASINFO. Los webhooks de admisión mandan el tipo
+ * vacío y el Detalle «ADMISIÓN» (23/12/2026): sin esto quedaban como más info. Lo usan el seguimiento, el aviso al
+ * asesor y el lead (`CTREloquaOPFormulario_c`).
+ */
+export function formularioDePayload(payload: Record<string, unknown>): "MASINFO" | "ADMISION" | string {
+  const v = (llave: string) => {
+    const x = campoPayload(payload, llave);
+    return sinResolver(x) ? "" : x;
+  };
+  const deTexto = (t: string) => (/ADMISI/i.test(t) ? "ADMISION" : /^M[AÁ]S\s*INF/i.test(t) ? "MASINFO" : "");
+  const tipo = v("CTREloquaTipoDeFormulario_c").toUpperCase();
+  return deTexto(tipo) || tipo || deTexto(v("EloquaDetalle_c")) || "MASINFO";
+}
 
 /** Fuente, Detalle, formulario y campaña de una solicitud, para mostrarlos en todo el seguimiento (17/12/2026). */
 export function origenSolicitud(payload: Record<string, unknown>): OrigenSolicitud {
@@ -667,7 +683,7 @@ export function origenSolicitud(payload: Record<string, unknown>): OrigenSolicit
   return {
     fuente: v("EloquaFuente_c"),
     detalle: v("EloquaDetalle_c"),
-    formulario: v("CTREloquaTipoDeFormulario_c").toUpperCase() || "MASINFO",
+    formulario: formularioDePayload(payload),
     campana: v("EloquaUTMCampaignName_c"),
   };
 }
