@@ -20,7 +20,7 @@ import { estadoEntrega, urlAvisoEntrega } from "./entrega-whatsapp";
  * "Hola {{1}}, validamos que tu número es correcto. En breve nos pondremos en contacto contigo."
  */
 export const PLANTILLA_CONFIRMACION = { nombre: "contacto_validacion_numero_v1", idioma: "es_PE" };
-/** Número de WhatsApp de Infobip desde el que sale la confirmación (uno de los NI de `Infobip_ext.colas`). */
+/** Número de WhatsApp de respaldo para la confirmación, cuando no se sabe la cartera del programa (ver remitente-whatsapp.ts). */
 export const remitenteConfirmacion = () => process.env.INFOBIP_REMITENTE_CONFIRMACION?.trim() || "51993240119";
 /**
  * En Test (y en Demo) los mensajes de prueba siempre van a este número, nunca al del lead. Es el celular del usuario
@@ -69,7 +69,8 @@ const FALLIDO = new Set(["UNDELIVERABLE", "REJECTED", "EXPIRED"]);
  * Envía la confirmación y consulta la entrega cada segundo. `forzarA` manda el mensaje a otro número
  * (el de prueba) sin dejar de validar el formato del número del lead.
  */
-export async function probarTelefono(celular: string, nombre: string, forzarA?: string): Promise<PruebaTelefono> {
+/** `remitente`: número de Infobip desde el que sale (el de la cartera del programa); sin él, `remitenteConfirmacion()`. */
+export async function probarTelefono(celular: string, nombre: string, forzarA?: string, remitente: string = remitenteConfirmacion()): Promise<PruebaTelefono> {
   const n = normalizarTelefono(celular);
   const base: Record<string, unknown> = {
     telefono_registrado: celular || null,
@@ -85,13 +86,13 @@ export async function probarTelefono(celular: string, nombre: string, forzarA?: 
     enviado_a: destino,
     ...(forzarA ? { numero_de_prueba: true } : {}),
     plantilla: PLANTILLA_CONFIRMACION.nombre,
-    remitente: remitenteConfirmacion(),
+    remitente,
   };
 
   let r;
   try {
     r = await enviarPlantillaDirecta({
-      from: remitenteConfirmacion(),
+      from: remitente,
       to: destino,
       templateName: PLANTILLA_CONFIRMACION.nombre,
       language: PLANTILLA_CONFIRMACION.idioma,

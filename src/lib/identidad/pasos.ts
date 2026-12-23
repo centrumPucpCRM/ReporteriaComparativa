@@ -22,7 +22,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { campoPayload, normalizarDni, variantesDni, type PasoId, type ResultadoEvento } from "@/lib/eloqua-oracle";
 import { contactosPorDocumento, programasPorCodigo, type ContactoOracle } from "@/lib/oracle-crm";
-import { probarCorreo, probarTelefono } from "./contacto";
+import { probarCorreo, probarTelefono, remitenteConfirmacion } from "./contacto";
+import { remitenteDePrograma } from "./remitente-whatsapp";
 import { apiReniecConfigurada, buscarDniExterno, type FichaExterna } from "./externa";
 import { buscarDni, buscarPersonasPorNombre, buscarRuc, type Candidato } from "./padron";
 import {
@@ -50,6 +51,8 @@ export interface LeadIdentidad {
   /** Solo para la rama de contacto (VALIDAR_CORREO / VALIDAR_TELEFONO). */
   correo?: string;
   celular?: string;
+  /** `CTRSalesPrograma_c`: su cartera elige el número de WhatsApp de Validar teléfono (el mismo del asesor). */
+  programa?: string;
 }
 
 export interface EventoPaso {
@@ -594,8 +597,11 @@ export async function validarTelefono(lead: LeadIdentidad, telefonoPrueba?: stri
       messageId: null,
     };
   }
-  const r = await probarTelefono(lead.celular ?? "", lead.nombre, telefonoPrueba);
-  return { evento: { paso: "VALIDAR_TELEFONO", resultado: "OK", duracion_ms: Date.now() - t0, detalle: r.detalle }, valido: r.valido, messageId: r.messageId };
+  // Sale del mismo número de WhatsApp que usará el asesor: el de la cartera del programa (23/12/2026).
+  const remitente = await remitenteDePrograma(lead.programa, remitenteConfirmacion());
+  const r = await probarTelefono(lead.celular ?? "", lead.nombre, telefonoPrueba, remitente.numero);
+  const detalle = { ...r.detalle, remitente: remitente.numero, remitente_cartera: remitente.cartera, ...(remitente.motivo ? { remitente_motivo: remitente.motivo } : {}) };
+  return { evento: { paso: "VALIDAR_TELEFONO", resultado: "OK", duracion_ms: Date.now() - t0, detalle }, valido: r.valido, messageId: r.messageId };
 }
 
 /** CONTACTO_VALIDO (→ SIN_CONTACTO_VALIDO si ninguno sirve): decide con las dos marcas, sin enviar nada. */

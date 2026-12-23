@@ -37,6 +37,7 @@ export function leadDePayload(payload: Record<string, unknown>, dni: string): Le
     empresa: campoPayload(payload, "empresa", "razon_social", "CTRCompania_c"),
     correo: campoPayload(payload, "EmailAddress"),
     celular: campoPayload(payload, "MobileNumber"),
+    programa: campoPayload(payload, "CTRSalesPrograma_c"),
   };
 }
 
