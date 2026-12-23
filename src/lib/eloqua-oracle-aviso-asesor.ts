@@ -12,6 +12,7 @@
  */
 import { ETAPA_LEAD, type Contactabilidad, type LeadContactabilidad, type Nivel } from "./contactabilidad";
 import { CAMPOS_CONTACTO_EXTRA, LLAVES_NO_ESCRITAS } from "./eloqua-oracle-formularios";
+import { detalleLegible, fuenteLegible } from "./eloqua-oracle-humano";
 import { campoPayload } from "./eloqua-oracle";
 
 export interface AvisoAsesor {
@@ -205,13 +206,14 @@ export function frasesResumen(a: AvisoAsesor): string[] {
 
 /**
  * Asunto del aviso (pedido del usuario el 23/12/2026): «Solicitud de Información» (más info) o «Solicitud de Inscripción»
- * (admisión) + «{dni} - {nombre} ({fuente}-{detalle})». Sin detalle va solo la fuente; sin ninguno, sin paréntesis. Un
+ * (admisión) + «{dni} - {nombre} ({fuente} - {detalle})», legibles («Facebook - Pauta digital»). Sin detalle va solo la fuente; sin ninguno, sin paréntesis. Un
  * Detalle que solo repite el tipo de formulario («MÁS INFORMACIÓN», «ADMISIÓN»: los links personalizados) cuenta como vacío.
  */
 export function asuntoAviso(formulario: string, dni: string, nombre: string, origen: { fuente: string; detalle: string }): string {
   const tipo = formulario === "ADMISION" ? "Inscripción" : "Información";
   const detalle = /^(M[AÁ]S\s*INFORMACI[OÓ]N|ADMISI[OÓ]N)$/i.test(origen.detalle.trim()) ? "" : origen.detalle.trim();
-  const deDonde = [origen.fuente.trim(), detalle].filter(Boolean).join("-");
+  // Legible (eloqua-oracle-humano.ts): «FACEBOOK» + «FB LEAD ADS» → «Facebook - Pauta digital».
+  const deDonde = [fuenteLegible(origen.fuente), detalleLegible(detalle)].filter(Boolean).join(" - ");
   return `Solicitud de ${tipo}: ${[dni, nombre].filter(Boolean).join(" - ")}${deDonde ? ` (${deDonde})` : ""}`;
 }
 

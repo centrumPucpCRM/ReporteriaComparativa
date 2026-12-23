@@ -19,19 +19,19 @@ const aviso = (cambios: Partial<AvisoAsesor> = {}): AvisoAsesor => ({
 describe("aviso al asesor (Notificar por correo)", () => {
   it("asunto del correo formal; cabecera con puntaje, título y frase; sin barra azul ni pie rojo; fondo gris", () => {
     const c = correoAsesor(aviso());
-    assert.equal(c.asunto, "Solicitud de Información: 73040421 - Zambrano Cueva Andre (PAUTA-TikTok)");
+    assert.equal(c.asunto, "Solicitud de Información: 73040421 - Zambrano Cueva Andre (Pauta - TikTok)");
     assert.match(c.texto, /Andre Zambrano solicitó información\. Fácil de contactar\./);
     assert.match(c.texto, /\nHola, Maria:\n/);
     assert.match(correoAsesor(aviso({ accion: "ACTUALIZADO" })).texto, /Andre Zambrano volvió a pedir información/);
     assert.doesNotMatch(c.html, /#002f5f|#990000|ELOQUA - SOLICITUD DE CONTACTO/);
     assert.match(c.html, /<body style="margin:0;padding:0;background:#eef0f3">/);
     assert.match(c.html, /<meta charset="utf-8">/);
-    assert.equal(correoAsesor(aviso({ origen: { fuente: "WHATSAPP", detalle: "" } })).asunto, "Solicitud de Información: 73040421 - Zambrano Cueva Andre (WHATSAPP)");
+    assert.equal(correoAsesor(aviso({ origen: { fuente: "WHATSAPP", detalle: "" } })).asunto, "Solicitud de Información: 73040421 - Zambrano Cueva Andre (WhatsApp)");
     assert.equal(correoAsesor(aviso({ origen: { fuente: "", detalle: "" } })).asunto, "Solicitud de Información: 73040421 - Zambrano Cueva Andre");
-    assert.equal(correoAsesor(aviso({ formulario: "ADMISION", origen: { fuente: "FACEBOOK", detalle: "FB LEAD ADS" } })).asunto, "Solicitud de Inscripción: 73040421 - Zambrano Cueva Andre (FACEBOOK-FB LEAD ADS)");
+    assert.equal(correoAsesor(aviso({ formulario: "ADMISION", origen: { fuente: "FACEBOOK", detalle: "FB LEAD ADS" } })).asunto, "Solicitud de Inscripción: 73040421 - Zambrano Cueva Andre (Facebook - Pauta digital)");
     // Link personalizado: el Detalle solo repite el formulario, así que va solo la fuente.
-    assert.equal(correoAsesor(aviso({ formulario: "ADMISION", origen: { fuente: "WHATSAPP", detalle: "ADMISIÓN" } })).asunto, "Solicitud de Inscripción: 73040421 - Zambrano Cueva Andre (WHATSAPP)");
-    assert.equal(correoAsesor(aviso({ origen: { fuente: "EMAIL_DIRECTO", detalle: "MÁS INFORMACIÓN" } })).asunto, "Solicitud de Información: 73040421 - Zambrano Cueva Andre (EMAIL_DIRECTO)");
+    assert.equal(correoAsesor(aviso({ formulario: "ADMISION", origen: { fuente: "WHATSAPP", detalle: "ADMISIÓN" } })).asunto, "Solicitud de Inscripción: 73040421 - Zambrano Cueva Andre (WhatsApp)");
+    assert.equal(correoAsesor(aviso({ origen: { fuente: "EMAIL_DIRECTO", detalle: "MÁS INFORMACIÓN" } })).asunto, "Solicitud de Información: 73040421 - Zambrano Cueva Andre (Email directo)");
   });
 
   it("datos del cliente", () => {
