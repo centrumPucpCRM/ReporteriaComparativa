@@ -131,6 +131,9 @@ const t = (v: unknown) => (typeof v === "string" ? v.trim() : typeof v === "numb
 /** Un valor del payload, normalizado al tipo del campo de Oracle. undefined = no vino o no es válido. */
 export function valorDeCampo(campo: CampoContactoExtra, crudo: unknown): unknown {
   if (crudo == null || crudo === "") return undefined;
+  // Un campo que Eloqua no reemplazó («@{C_X1}@», también a medias: «2019 /@{C_Mes1}@») o un armado sin datos
+  // («@{C_Anio1}@ /@{C_Mes1}@» con los dos vacíos llega como « /») no se escribe: pisaría el valor real (23/12/2026).
+  if (typeof crudo === "string" && (crudo.includes("@{") || !/[\p{L}\p{N}]/u.test(crudo))) return undefined;
   if (campo.tipo === "booleano") {
     if (typeof crudo === "boolean") return crudo;
     const s = t(crudo).toLowerCase();

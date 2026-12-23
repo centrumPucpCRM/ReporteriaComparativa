@@ -78,6 +78,14 @@ describe("valorDeCampo", () => {
     assert.equal(valorDeCampo(campo("DateOfBirth"), "31/31/2000"), undefined);
   });
   it("vacío = no vino", () => assert.equal(valorDeCampo(campo("JobTitle"), ""), undefined));
+  it("sin reemplazar o armado sin datos = no vino (no pisa el valor de Oracle)", () => {
+    const anioMes = campo("PersonDEO_CTRAnioMesquefinalizoEstuSupe_c");
+    assert.equal(valorDeCampo(anioMes, " /"), undefined);
+    assert.equal(valorDeCampo(anioMes, "@{C_AD___ANo1}@ /@{C_AD___Mes1}@"), undefined);
+    assert.equal(valorDeCampo(anioMes, "2019 /@{C_AD___Mes1}@"), undefined);
+    assert.equal(valorDeCampo(anioMes, "2019/08"), "2019/08");
+    assert.equal(valorDeCampo(campo("JobTitle"), "@{C_Title}@"), undefined);
+  });
 });
 
 describe("datosContactoDeSolicitud", () => {
