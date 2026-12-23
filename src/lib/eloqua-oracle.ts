@@ -641,7 +641,9 @@ export function variantesDni(dni: string): string[] {
 export function campoPayload(payload: Record<string, unknown>, ...llaves: string[]): string {
   for (const k of llaves) {
     const v = payload?.[k];
-    if (v != null && String(v).trim() !== "") return String(v).trim();
+    // Un campo que Eloqua no reemplazó («@{C_Campo1}@»: nombre mal escrito en el webhook) cuenta como vacío: así nunca
+    // se escribe ese texto en Oracle (23/12/2026).
+    if (v != null && String(v).trim() !== "" && !sinResolver(String(v).trim())) return String(v).trim();
   }
   return "";
 }

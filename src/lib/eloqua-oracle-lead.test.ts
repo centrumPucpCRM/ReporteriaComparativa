@@ -30,3 +30,12 @@ describe("camposLeadDePayload: formulario del lead", () => {
     assert.equal(camposLeadDePayload({ CTREloquaTipoDeFormulario_c: "admision" }, false).CTREloquaOPFormulario_c, "ADMISION");
   });
 });
+
+describe("camposLeadDePayload: lo que Eloqua no reemplazó no llega a Oracle", () => {
+  it("un «@{C_Campo1}@» cuenta como vacío (nombre de campo mal escrito en el webhook)", () => {
+    const c = camposLeadDePayload({ EloquaUTMCampaignName_c: "@{C_UTM_Campaign_Nam1}@", EloquaUTMCampaignSource_c: "AGENCIA FAN", EloquaFuente_c: "FACEBOOK" }, false);
+    assert.equal(c.CTRUTMCampaignName_c, undefined);
+    assert.equal(c.CTRUTMCampaignSource_c, "AGENCIA FAN");
+    assert.equal(c.CTRFuente_c, "FACEBOOK");
+  });
+});
