@@ -203,8 +203,17 @@ export function frasesResumen(a: AvisoAsesor): string[] {
   return f;
 }
 
-/** «MÁS INFORMACIÓN» / «ADMISIÓN», como en el correo formal de Oracle. */
-const formularioTitulo = (f: string) => (f === "ADMISION" ? "ADMISIÓN" : f === "MASINFO" ? "MÁS INFORMACIÓN" : f ? f.toUpperCase() : "SOLICITUD");
+/**
+ * Asunto del aviso (pedido del usuario el 23/12/2026): «Solicitud de Información» (más info) o «Solicitud de Inscripción»
+ * (admisión) + «{dni} - {nombre} ({fuente}-{detalle})». Sin detalle va solo la fuente; sin ninguno, sin paréntesis. Un
+ * Detalle que solo repite el tipo de formulario («MÁS INFORMACIÓN», «ADMISIÓN»: los links personalizados) cuenta como vacío.
+ */
+export function asuntoAviso(formulario: string, dni: string, nombre: string, origen: { fuente: string; detalle: string }): string {
+  const tipo = formulario === "ADMISION" ? "Inscripción" : "Información";
+  const detalle = /^(M[AÁ]S\s*INFORMACI[OÓ]N|ADMISI[OÓ]N)$/i.test(origen.detalle.trim()) ? "" : origen.detalle.trim();
+  const deDonde = [origen.fuente.trim(), detalle].filter(Boolean).join("-");
+  return `Solicitud de ${tipo}: ${[dni, nombre].filter(Boolean).join(" - ")}${deDonde ? ` (${deDonde})` : ""}`;
+}
 
 /** +51 925934629 (como el correo formal). */
 const telefonoLegible = (t: string) => {
@@ -323,12 +332,11 @@ export function porQuePuntaje(k: Contactabilidad): { puntos: number; texto: stri
 export function correoAsesor(a: AvisoAsesor) {
   const cliente = nombrePropio(a.cliente.nombre.trim()) || "Cliente sin nombre";
   const corto = nombreCliente(a.cliente.nombre, a.contacto?.identidadValidada ?? false);
-  const form = formularioTitulo(a.formulario);
   const origen = [a.origen.fuente, a.origen.detalle].filter(Boolean).join(" / ");
   const k = a.contactabilidad;
   const nivel = k ? NIVEL_TEXTO[k.nivel] : null;
   const conversacion = a.contacto?.conversacionInfobip ?? "";
-  const asunto = `ELOQUA ${form}: ${cliente} - ${a.cliente.dni}`;
+  const asunto = asuntoAviso(a.formulario, a.cliente.dni, cliente, a.origen);
   const primero = a.asesor.nombre.trim().split(/\s+/)[0] ?? "";
   const saludo = primero ? `Hola, ${nombrePropio(primero)}:` : "Hola:";
   const c = a.contacto;
