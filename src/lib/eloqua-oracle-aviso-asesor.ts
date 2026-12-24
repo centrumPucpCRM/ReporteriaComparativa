@@ -487,10 +487,9 @@ ${subtitulo("EN 3 LÍNEAS")}
         .join("")}</div>`
     : `<p style="margin:0;font-size:13px;color:#64748b">No se pudo leer su historial en Oracle.</p>`;
   const derecha = resumenK;
+  // Solo visuales, sin enlace (23/12/2026, pedido del usuario): no llevan al CRM.
   const motivo = (t: string) =>
-    a.enlaces?.crm
-      ? `<a href="${escapar(a.enlaces.crm)}" target="_blank" style="display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:16px;background:#ffffff;border:1px solid #cbd5e1;color:${TINTA};font-size:13px;text-decoration:none">${escapar(t)}</a>`
-      : `<span style="display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:16px;background:#ffffff;border:1px solid #cbd5e1;color:${TINTA};font-size:13px">${escapar(t)}</span>`;
+    `<span style="display:inline-block;margin:0 8px 8px 0;padding:6px 14px;border-radius:16px;background:#ffffff;border:1px solid #cbd5e1;color:${TINTA};font-size:13px">${escapar(t)}</span>`;
   const motivos = `<div style="padding:0 28px 20px"><div style="background:#f1f5f9;border-radius:10px;padding:18px 20px 10px"><p style="margin:0 0 12px;font-size:14px;color:${TINTA}">Si esta vez no avanza, marca en el CRM su motivo de baja.</p>${MOTIVOS_BAJA.map(motivo).join("")}</div></div>`;
   const mitad = Math.ceil(ficha.length / 2);
   const columnaFicha = (xs: [string, string][]) =>

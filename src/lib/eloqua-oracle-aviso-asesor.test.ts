@@ -173,10 +173,12 @@ describe("aviso al asesor (Notificar por correo)", () => {
     assert.doesNotMatch(c.texto + c.html, /Conversación Infobip/);
   });
 
-  it("motivos de baja para marcar en el CRM (enlazan al lead si hay enlace), encima de la ficha", () => {
+  it("motivos de baja para marcar en el CRM (solo visuales, sin enlace), encima de la ficha", () => {
     const c = correoAsesor(aviso({ payload: { dni: "1" }, enlaces: { crm: "https://o/y" } }));
     assert.match(c.html, /Si esta vez no avanza, marca en el CRM su motivo de baja\./);
-    for (const m of MOTIVOS_BAJA) assert.match(c.html, new RegExp(`href="https://o/y"[^>]*>${m}</a>`));
+    // Los motivos son solo visuales: ninguno es un enlace.
+    for (const m of MOTIVOS_BAJA) assert.doesNotMatch(c.html, new RegExp(`<a [^>]*>${m}</a>`));
+    for (const m of MOTIVOS_BAJA) assert.match(c.html, new RegExp(`<span [^>]*>${m}</span>`));
     const [m, f] = ["Si esta vez no avanza", "FICHA COMPLETA"].map((t) => c.html.indexOf(t));
     assert.ok(m > 0 && m < f, "orden: motivos, ficha");
   });
