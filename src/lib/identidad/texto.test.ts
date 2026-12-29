@@ -55,6 +55,11 @@ describe("palabras repetidas en el nombre", () => {
   it("la repetida cuenta una sola vez, también con letras decorativas", () => {
     for (const n of ["𝒟iana 𝒯ello Tello", "Diana Diana Tello", "Diana Tello Tello"]) assert.deepEqual(compararNombre(n, oficial), { puntaje: 1, peorPalabra: 1 });
   });
+  it("el sonido no resta: ANGIE y ANGUIE se comparan también por sus letras", () => {
+    const anguie = "AQUINO DE LA CRUZ MARICELA ANGUIE";
+    assert.equal(pasaNombre(compararNombre("Maricela Angie", anguie)), true);
+    assert.equal(pasaNombre(compararNombre("Marisela Angela", anguie)), false);
+  });
   it("otra persona con el apellido repetido sigue sin pasar", () => {
     assert.equal(pasaNombre(compararNombre("Rosa Tello Tello", oficial)), false);
     assert.equal(pasaNombre(compararNombre("Diana Quispe Quispe", oficial)), false);

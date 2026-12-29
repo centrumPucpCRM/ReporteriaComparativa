@@ -171,8 +171,21 @@ function parecidoTolerante(a: string, b: string, o: OpcionesNombre): number {
 export const LARGO_PALABRA_EXIGIDA = 4;
 export const UMBRAL_PALABRA = 0.8;
 
+/** Una palabra como se escribió y como se compara (por su sonido, si esa tolerancia está activa). */
+interface Palabra {
+  letras: string;
+  suena: string;
+}
+
+/**
+ * El mejor parecido entre cómo suenan y cómo se escriben. El sonido solo puede ayudar: ANGIE suena ANJIE y ANGUIE queda
+ * igual, así que comparando solo el sonido bajaban de 91% a 73% y se rechazaba a la misma persona (Prod #1058).
+ */
+const parecidoPalabra = (a: Palabra, b: Palabra, o: OpcionesNombre) =>
+  Math.max(parecidoTolerante(a.suena, b.suena, o), parecidoTolerante(a.letras, b.letras, o));
+
 /** `peorPalabra` = la palabra escrita de 4+ letras que menos se parece a la suya (1 si no hay). */
-function evaluar(ta: string[], tb: string[], o: OpcionesNombre): { puntaje: number; peorPalabra: number } {
+function evaluar(ta: Palabra[], tb: Palabra[], o: OpcionesNombre): { puntaje: number; peorPalabra: number } {
   if (!ta.length || !tb.length) return { puntaje: 0, peorPalabra: 0 };
   const leadEsCorto = ta.length <= tb.length;
   const [corto, largo] = leadEsCorto ? [ta, tb] : [tb, ta];
@@ -184,14 +197,14 @@ function evaluar(ta: string[], tb: string[], o: OpcionesNombre): { puntaje: numb
     let mejorI = 0,
       mejor = -1;
     for (let i = 0; i < disponibles.length; i++) {
-      const p = parecidoTolerante(palabra, disponibles[i], o);
+      const p = parecidoPalabra(palabra, disponibles[i], o);
       if (p > mejor) {
         mejor = p;
         mejorI = i;
       }
     }
     const escrita = leadEsCorto ? palabra : disponibles[mejorI];
-    if (escrita.length >= LARGO_PALABRA_EXIGIDA) peorPalabra = Math.min(peorPalabra, mejor);
+    if (escrita.suena.length >= LARGO_PALABRA_EXIGIDA) peorPalabra = Math.min(peorPalabra, mejor);
     disponibles.splice(mejorI, 1);
     puntajes.push(mejor);
   }
@@ -215,11 +228,18 @@ export function sonido(t: string, yeismo = true): string {
 export function compararNombre(nombreLead: string, nombreOficial: string, o: OpcionesNombre = REGLAS_NOMBRE): { puntaje: number; peorPalabra: number } {
   // Una palabra repetida cuenta una sola vez, en los dos nombres («Diana Tello Tello» = «Diana Tello»): si no, la
   // repetida se comparaba con el otro apellido y rechazaba a la misma persona (28/12/2026, pedido del usuario).
-  const palabras = (n: string) => [...new Set(o.sonido ? tokens(n).map((t) => sonido(t, o.yeismo)) : tokens(n))];
+  const palabras = (n: string): Palabra[] => {
+    const porSonido = new Map<string, Palabra>();
+    for (const letras of tokens(n)) {
+      const suena = o.sonido ? sonido(letras, o.yeismo) : letras;
+      if (!porSonido.has(suena)) porSonido.set(suena, { letras, suena });
+    }
+    return [...porSonido.values()];
+  };
   const a = palabras(nombreLead);
   const b = palabras(nombreOficial);
   // Mismas palabras aunque cambie el orden: es la misma persona.
-  if (a.length && a.length === b.length && a.every((t) => b.includes(t))) return { puntaje: 1, peorPalabra: 1 };
+  if (a.length && a.length === b.length && a.every((t) => b.some((x) => x.suena === t.suena))) return { puntaje: 1, peorPalabra: 1 };
   return evaluar(a, b, o);
 }
 
