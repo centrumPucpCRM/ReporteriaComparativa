@@ -49,3 +49,14 @@ describe("partidoParaGuardar", () => {
     assert.deepEqual(partidoParaGuardar("ZAMBRANO CUEVA ANDRE", "Andre", { nombres: "ANDRE", apellidoPaterno: "", apellidoMaterno: "" }).apellidoPaterno, "");
   });
 });
+
+describe("palabras repetidas en el nombre", () => {
+  const oficial = "TELLO PAQUILLO DIANA CAROLAY";
+  it("la repetida cuenta una sola vez, también con letras decorativas", () => {
+    for (const n of ["𝒟iana 𝒯ello Tello", "Diana Diana Tello", "Diana Tello Tello"]) assert.deepEqual(compararNombre(n, oficial), { puntaje: 1, peorPalabra: 1 });
+  });
+  it("otra persona con el apellido repetido sigue sin pasar", () => {
+    assert.equal(pasaNombre(compararNombre("Rosa Tello Tello", oficial)), false);
+    assert.equal(pasaNombre(compararNombre("Diana Quispe Quispe", oficial)), false);
+  });
+});

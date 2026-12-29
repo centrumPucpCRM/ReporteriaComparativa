@@ -213,12 +213,13 @@ export function sonido(t: string, yeismo = true): string {
 
 /** Parecido entre el nombre del lead y el oficial (persona): total de 0 a 1 y la peor palabra larga. */
 export function compararNombre(nombreLead: string, nombreOficial: string, o: OpcionesNombre = REGLAS_NOMBRE): { puntaje: number; peorPalabra: number } {
-  const a = o.sonido ? tokens(nombreLead).map((t) => sonido(t, o.yeismo)) : tokens(nombreLead);
-  const b = o.sonido ? tokens(nombreOficial).map((t) => sonido(t, o.yeismo)) : tokens(nombreOficial);
-  // Mismas palabras aunque cambie el orden o se repita una: es la misma persona.
-  const sa = new Set(a),
-    sb = new Set(b);
-  if (sa.size && sa.size === sb.size && [...sa].every((t) => sb.has(t))) return { puntaje: 1, peorPalabra: 1 };
+  // Una palabra repetida cuenta una sola vez, en los dos nombres («Diana Tello Tello» = «Diana Tello»): si no, la
+  // repetida se comparaba con el otro apellido y rechazaba a la misma persona (28/12/2026, pedido del usuario).
+  const palabras = (n: string) => [...new Set(o.sonido ? tokens(n).map((t) => sonido(t, o.yeismo)) : tokens(n))];
+  const a = palabras(nombreLead);
+  const b = palabras(nombreOficial);
+  // Mismas palabras aunque cambie el orden: es la misma persona.
+  if (a.length && a.length === b.length && a.every((t) => b.includes(t))) return { puntaje: 1, peorPalabra: 1 };
   return evaluar(a, b, o);
 }
 
