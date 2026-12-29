@@ -7,7 +7,7 @@
  *   no pasa   → EN_ESPERA en NOTIFICAR_DNI / NOTIFICAR_RUC (la notificación al cliente es del worker).
  *   error     → ERROR en el paso que falló (Storage, Oracle o la fuente externa no respondieron).
  */
-import { campoPayload, normalizarDni, type Ambiente, type Solicitud } from "@/lib/eloqua-oracle";
+import { campoPayload, contactoPrevio, normalizarDni, type Ambiente, type Solicitud } from "@/lib/eloqua-oracle";
 import { TELEFONO_PRUEBA } from "@/lib/identidad/contacto";
 import { conObservador, ejecutarIdentidad, validarEntrada, type LeadIdentidad, type QuePrueba, type ResultadoIdentidad } from "@/lib/identidad/pasos";
 import { demoDetalles } from "./demo";
@@ -227,7 +227,7 @@ export async function etapaIdentidad(ambiente: Exclude<Ambiente, "demo">, solici
   const umbralDni = await repo.leerUmbralDni(ambiente);
   const r = await conObservador(
     { inicio: (paso) => void repo.actualizarSolicitud(ambiente, s.id, { paso_actual: paso }).catch(() => undefined), fin: () => undefined },
-    () => ejecutarIdentidad(leadDePayload(s.payload, s.dni), "TODO", { telefonoPrueba: telefonoPruebaDe(ambiente), umbralDni }),
+    () => ejecutarIdentidad(leadDePayload(s.payload, s.dni), "TODO", { telefonoPrueba: telefonoPruebaDe(ambiente), umbralDni, ...contactoPrevio(s) }),
   );
   await cerrar(ambiente, s, r, "cola");
   return r.final === "PASA";

@@ -12,6 +12,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { avisar } from "./aviso";
 import {
   COOKIE_AMBIENTE,
+  ESTADOS_REINTENTO_AUTOMATICO,
   PASOS_CONSTRUIDOS,
   PASOS_INSTANTANEOS,
   SCHEMA_POR_AMBIENTE,
@@ -508,6 +509,21 @@ export async function reintentarPorPaso(ambiente: Ambiente, paso: string): Promi
     .select("id");
   if (error) fallo(ambiente, error);
   return (data as unknown[]).length;
+}
+
+/**
+ * Cron de reintentos: devuelve a la cola todo lo detenido por un error del sistema, en cualquier paso. Quedan fuera las que
+ * esperan al cliente (EN_ESPERA), las que salieron de la cola (SIN_CONTACTO, DESCARTADO) y las archivadas.
+ */
+export async function reintentarDetenidas(ambiente: AmbienteReal): Promise<number[]> {
+  const { data, error } = await db(ambiente)
+    .from("solicitud")
+    .update({ estado: "PENDIENTE", updated_at: new Date().toISOString() })
+    .in("estado", ESTADOS_REINTENTO_AUTOMATICO)
+    .is("payload->_archivada", null)
+    .select("id");
+  if (error) fallo(ambiente, error);
+  return (data as { id: number }[]).map((s) => s.id);
 }
 
 export async function descartar(ambiente: Ambiente, ids: number[]): Promise<number> {

@@ -227,3 +227,20 @@ export async function procesarPendientes(ambiente: AmbienteReal, origen: string,
     await relanzar(ambiente, origen, erroresSeguidos + 1);
   }
 }
+
+/**
+ * Reintento automático de los crons diarios: devuelve a la cola lo detenido por un error del sistema y la procesa en una
+ * ejecución aparte (con su propio tiempo). Nunca lanza: un fallo aquí no debe afectar al cron que lo llama.
+ */
+export async function reintentarDesdeCron(origen: string): Promise<void> {
+  try {
+    if (await repo.colaPausada("prod")) return console.log("[eloqua-oracle/reintentos] La cola está pausada: no se reintenta nada");
+    const ids = await repo.reintentarDetenidas("prod");
+    console.log(`[eloqua-oracle/reintentos] ${ids.length} vuelven a la cola: ${ids.join(", ")}`);
+    await avisosEnviados();
+    // Siempre se lanza: también retoma lo que quedó PENDIENTE o cortado a la mitad.
+    await relanzar("prod", origen);
+  } catch (e) {
+    console.error("[eloqua-oracle/reintentos]", mensaje(e));
+  }
+}

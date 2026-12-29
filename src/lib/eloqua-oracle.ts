@@ -718,3 +718,14 @@ export function formatoFecha(iso: string | null | undefined): string {
     minute: "2-digit",
   });
 }
+
+/** Detenidas por un error del sistema: el cron las reintenta solo. EN_ESPERA no está: le toca corregir al cliente. */
+export const ESTADOS_REINTENTO_AUTOMATICO: EstadoSolicitud[] = ["ERROR", "PARCIAL", "CODIGO_INACTIVO"];
+
+/**
+ * Al reintentar, lo que ya se validó no se vuelve a probar: cada prueba le manda un correo o un WhatsApp al cliente. Lo que
+ * dio falso sí se repite (pudo ser una falla nuestra, p. ej. el límite de envíos de correo).
+ */
+export function contactoPrevio(s: { correo_valido?: boolean | null; telefono_valido?: boolean | null }): { correoPrevio?: true; telefonoPrevio?: true } {
+  return { ...(s.correo_valido === true ? { correoPrevio: true as const } : {}), ...(s.telefono_valido === true ? { telefonoPrevio: true as const } : {}) };
+}

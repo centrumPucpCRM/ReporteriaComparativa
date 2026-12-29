@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ETAPAS, PASOS, etapaDe, infoFicha, nombreFormulario, origenSolicitud, resumenEvento, textoOrigen, tipoAccionDePayload, formularioDePayload } from "./eloqua-oracle";
+import { ESTADOS_REINTENTO_AUTOMATICO, ETAPAS, PASOS, contactoPrevio, etapaDe, infoFicha, nombreFormulario, origenSolicitud, resumenEvento, textoOrigen, tipoAccionDePayload, formularioDePayload } from "./eloqua-oracle";
 
 describe("ETAPAS: la vista principal del lienzo", () => {
   it("son 5", () => assert.equal(ETAPAS.length, 5));
@@ -72,5 +72,17 @@ describe("tipoAccionDePayload: un solo JSON con y sin link de asesor", () => {
     assert.equal(tipoAccionDePayload({ CTRTipoDeAccion_c: "", CTREloquaRDV_c: "300000026979342" }), "TR_VENTAS");
     assert.equal(tipoAccionDePayload({ CTREloquaRDV_c: "  " }), "");
     assert.equal(tipoAccionDePayload({}), "");
+  });
+});
+
+describe("reintento automático", () => {
+  it("nunca toma lo que espera al cliente ni lo que ya terminó", () => {
+    for (const e of ["EN_ESPERA", "SIN_CONTACTO", "DESCARTADO", "OK"] as const) assert.ok(!ESTADOS_REINTENTO_AUTOMATICO.includes(e), e);
+    assert.ok(ESTADOS_REINTENTO_AUTOMATICO.includes("ERROR"));
+  });
+  it("no vuelve a escribirle al cliente por lo ya validado; lo que dio falso sí se repite", () => {
+    assert.deepEqual(contactoPrevio({ correo_valido: true, telefono_valido: true }), { correoPrevio: true, telefonoPrevio: true });
+    assert.deepEqual(contactoPrevio({ correo_valido: false, telefono_valido: true }), { telefonoPrevio: true });
+    assert.deepEqual(contactoPrevio({ correo_valido: null }), {});
   });
 });
