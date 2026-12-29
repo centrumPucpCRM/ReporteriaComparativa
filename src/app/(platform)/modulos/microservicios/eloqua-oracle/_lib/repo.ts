@@ -86,7 +86,7 @@ export async function obtenerResumen(ambiente: Ambiente): Promise<Resumen> {
   const desde = inicioDelDiaLima();
   const conteos = await Promise.all(
     ESTADOS.map((e) =>
-      q.from("solicitud").select("id", { count: "exact", head: true }).eq("estado", e).gte("recibido_at", desde),
+      q.from("solicitud").select("id", { count: "exact", head: true }).eq("estado", e).is("payload->_archivada", null).gte("recibido_at", desde),
     ),
   );
   const hoy = {} as Resumen["hoy"];
@@ -96,10 +96,10 @@ export async function obtenerResumen(ambiente: Ambiente): Promise<Resumen> {
   });
 
   const [errores, duplicados, control, recientes] = await Promise.all([
-    q.from("solicitud").select("error_paso").in("estado", ["ERROR", "PARCIAL"]).limit(5000),
+    q.from("solicitud").select("error_paso").in("estado", ["ERROR", "PARCIAL"]).is("payload->_archivada", null).limit(5000),
     q.from("duplicado_dni").select("id", { count: "exact", head: true }).eq("revisado", false),
     q.from("control").select("pausado, motivo, pausado_at").eq("id", 1).maybeSingle(),
-    q.from("solicitud").select("*").order("recibido_at", { ascending: false }).limit(8),
+    q.from("solicitud").select("*").is("payload->_archivada", null).order("recibido_at", { ascending: false }).limit(8),
   ]);
   for (const r of [errores, duplicados, control, recientes]) if (r.error) fallo(ambiente, r.error);
 
@@ -245,6 +245,8 @@ function agruparErrores(filas: Pick<Solicitud, "error_paso">[]): Resumen["errore
 }
 
 export interface FiltroSolicitudes {
+  /** true = solo las archivadas; si no, se excluyen. */
+  archivadas?: boolean;
   estados: EstadoSolicitud[];
   paso?: string | null;
   /** Texto a buscar: DNI, correo o celular (también nombre). Vacío = todas. */
@@ -294,6 +296,7 @@ export async function listarSolicitudes(
   if (ambiente === "demo") {
     const todas = demoDetalles()
       .filter((d) => f.estados.includes(d.solicitud.estado))
+      .filter((d) => !!d.solicitud.payload?._archivada === !!f.archivadas)
       .filter((d) => !f.paso || d.solicitud.error_paso === f.paso)
       .filter((d) => !b || coincideBusqueda(d.solicitud, b))
       .filter((d) => !f.fuente || origenSolicitud(d.solicitud.payload).fuente === f.fuente)
@@ -312,6 +315,7 @@ export async function listarSolicitudes(
     .in("estado", f.estados)
     .order("recibido_at", { ascending: false })
     .range((page - 1) * pageSize, page * pageSize - 1);
+  query = f.archivadas ? query.not("payload->_archivada", "is", null) : query.is("payload->_archivada", null);
   if (f.paso) query = query.eq("error_paso", f.paso);
   if (b) query = query.or(b.filtro);
   if (f.fuente) query = query.eq("payload->>EloquaFuente_c", f.fuente);
@@ -459,7 +463,8 @@ export async function corregirCodigoCrm(ambiente: Exclude<Ambiente, "demo">, id:
 /**
  * Archivar = sacarla del lienzo para que no haga ruido, sin cambiar su estado ni borrar nada (14/12/2026, pedido del
  * usuario). La marca vive en `payload._archivada` ({ por, en }), así no hace falta migración; `payload._archivos`
- * guarda el historial de archivar / desarchivar. Las archivadas no salen en el lienzo ni en «Reintentar las N».
+ * guarda el historial de archivar / desarchivar. Las archivadas no salen en el lienzo, en «Reintentar las N», en los
+ * conteos del Resumen ni en las listas (Procesados las muestra solo con el filtro «Archivadas»).
  */
 export async function cambiarArchivo(ambiente: Exclude<Ambiente, "demo">, id: number, archivar: boolean, usuario: string): Promise<EventoNuevo> {
   const q = db(ambiente);

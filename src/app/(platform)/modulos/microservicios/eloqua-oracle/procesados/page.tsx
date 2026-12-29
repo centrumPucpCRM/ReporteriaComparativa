@@ -5,6 +5,7 @@ import { AvisoError, BASE, Encabezado, Paginador, TablaSolicitudes } from "../_c
 export const dynamic = "force-dynamic";
 
 const TAMANOS = [25, 50, 100];
+const ARCHIVADAS = "ARCHIVADAS";
 const TODOS = Object.keys(ESTADO_ESTILO) as EstadoSolicitud[];
 
 /**
@@ -18,6 +19,8 @@ export default async function ProcesadosPage({ searchParams }: { searchParams: P
   const PAGE_SIZE = TAMANOS.includes(Number(sp.tam)) ? Number(sp.tam) : TAMANOS[0];
   const q = (sp.q ?? "").trim();
   const estado = TODOS.includes(sp.estado as EstadoSolicitud) ? (sp.estado as EstadoSolicitud) : null;
+  // Las archivadas no salen en la lista: solo al elegir «Archivadas» en el filtro de estado (28/12/2026).
+  const archivadas = sp.estado === ARCHIVADAS;
   const fuente = (sp.fuente ?? "").trim() || null;
   const formulario = sp.formulario === "MASINFO" || sp.formulario === "ADMISION" ? sp.formulario : null;
   const ambiente = await leerAmbiente();
@@ -26,7 +29,7 @@ export default async function ProcesadosPage({ searchParams }: { searchParams: P
   let error: string | null = null;
   try {
     [datos, fuentes] = await Promise.all([
-      listarSolicitudes(ambiente, { estados: estado ? [estado] : TODOS, buscar: q, fuente, formulario, page, pageSize: PAGE_SIZE }),
+      listarSolicitudes(ambiente, { estados: estado ? [estado] : TODOS, buscar: q, fuente, formulario, archivadas, page, pageSize: PAGE_SIZE }),
       fuentesRecibidas(ambiente),
     ]);
   } catch (e) {
@@ -35,7 +38,7 @@ export default async function ProcesadosPage({ searchParams }: { searchParams: P
   const url = (p: number, tam: number) =>
     `${BASE}/procesados?${new URLSearchParams({
       ...(q ? { q } : {}),
-      ...(estado ? { estado } : {}),
+      ...(estado ? { estado } : archivadas ? { estado: ARCHIVADAS } : {}),
       ...(fuente ? { fuente } : {}),
       ...(formulario ? { formulario } : {}),
       ...(tam !== TAMANOS[0] ? { tam: String(tam) } : {}),
@@ -55,13 +58,14 @@ export default async function ProcesadosPage({ searchParams }: { searchParams: P
           placeholder="DNI, correo o celular (p. ej. 73040421, andre@…, 925934629)"
           className="min-w-[280px] flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:border-violet-500 focus:outline-none"
         />
-        <select name="estado" defaultValue={estado ?? ""} className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900">
+        <select name="estado" defaultValue={archivadas ? ARCHIVADAS : (estado ?? "")} className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900">
           <option value="">Todos los estados</option>
           {TODOS.map((e) => (
             <option key={e} value={e}>
               {ESTADO_ESTILO[e].label}
             </option>
           ))}
+          <option value={ARCHIVADAS}>Archivadas</option>
         </select>
         <select name="fuente" defaultValue={fuente ?? ""} className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900">
           <option value="">Todas las fuentes</option>
@@ -80,7 +84,7 @@ export default async function ProcesadosPage({ searchParams }: { searchParams: P
         <button type="submit" className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700">
           Buscar
         </button>
-        {(q || estado || fuente || formulario) && (
+        {(q || estado || archivadas || fuente || formulario) && (
           <a href={`${BASE}/procesados`} className="text-sm font-semibold text-violet-700 hover:underline">
             Limpiar
           </a>
@@ -93,7 +97,7 @@ export default async function ProcesadosPage({ searchParams }: { searchParams: P
           {/* La tabla no pasa del alto de la pantalla: se desplaza por dentro y el paginador queda a la vista. */}
           <TablaSolicitudes
             filas={datos.filas}
-            vacio={q || estado || fuente || formulario ? "Ninguna solicitud coincide con la búsqueda." : "Aún no llegó ninguna solicitud."}
+            vacio={q || estado || archivadas || fuente || formulario ? "Ninguna solicitud coincide con la búsqueda." : "Aún no llegó ninguna solicitud."}
             altoMaximo="max-h-[max(18rem,calc(100dvh-25rem))]"
           />
           <Paginador
