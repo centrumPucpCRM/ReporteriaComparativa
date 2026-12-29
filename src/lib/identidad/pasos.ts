@@ -21,9 +21,10 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { campoPayload, normalizarDni, variantesDni, type PasoId, type ResultadoEvento } from "@/lib/eloqua-oracle";
-import { contactosPorDocumento, programasPorCodigo, type ContactoOracle } from "@/lib/oracle-crm";
+import { contactosPorCorreo, contactosPorDocumento, programasPorCodigo, type ContactoOracle } from "@/lib/oracle-crm";
 import { probarCorreo, probarTelefono, remitenteConfirmacion } from "./contacto";
 import { remitenteDePrograma } from "./remitente-whatsapp";
+import { revisarConIa, revisionIaConfigurada } from "./revision-ia";
 import { apiReniecConfigurada, buscarDniExterno, type FichaExterna } from "./externa";
 import { buscarDni, buscarPersonasPorNombre, buscarRuc, type Candidato } from "./padron";
 import {
@@ -391,12 +392,19 @@ export function pasoBuscarDni(eventos: EventoPaso[], nombreLead: string) {
 
 /**
  * CONFIRMAR_DNI_ORACLE: la mejor ≥ umbral (80% por defecto) cuyo DNI ya esté en Oracle (sin
- * "no contactar"). El umbral usado queda en el evento.
+ * "no contactar"). El umbral usado queda en el evento. `revision` = lo que opinó la IA (modo observación): solo se anota
+ * en `revision_ia`, no cambia a quién se elige.
  */
-export function pasoConfirmarDni(eventos: EventoPaso[], candidatos: Candidato[], umbral?: number | null) {
+export function pasoConfirmarDni(eventos: EventoPaso[], candidatos: Candidato[], umbral?: number | null, revision?: Promise<Record<string, unknown> | null>) {
   const u = umbralDni(umbral);
   const conUmbral = { umbral_aceptacion: pct(u.valor), umbral_por_defecto: u.porDefecto, regla: reglaNombre(u.valor) };
   return correr(eventos, "CONFIRMAR_DNI_ORACLE", async () => {
+    const r = await elegir();
+    const ia = await revision;
+    return ia ? { ...r, detalle: { ...r.detalle, revision_ia: ia } } : r;
+  });
+
+  async function elegir(): Promise<{ detalle: Record<string, unknown>; valor: { cand: Candidato; contacto: ContactoOracle } | null }> {
     const aptos = candidatos.filter((x) => pasaNombre({ puntaje: x.similitud, peorPalabra: x.peorPalabra ?? 1 }, u.valor));
     // Cada candidato con su veredicto; los que pasan, además, con lo que se encontró en Oracle (en orden).
     const revision = tablaPersonas(candidatos, u.valor).map((f) => ({ ...f, oracle: f.pasa === "sí" ? "no revisado: ya se eligió uno mejor" : "—" }));
@@ -441,9 +449,37 @@ export function pasoConfirmarDni(eventos: EventoPaso[], candidatos: Candidato[],
     }
     return {
       detalle: { ...base, evaluados: aptos.length, ninguno_en_oracle: true, descartados_no_contactar: descartados, no_estan_en_oracle: sinOracle, candidatos: revision },
-      valor: null as { cand: Candidato; contacto: ContactoOracle } | null,
+      valor: null,
     };
+  }
+}
+
+/** Tiempo máximo para buscar el correo en Oracle antes de preguntarle a la IA sin ese dato. */
+const ESPERA_CORREO_ORACLE_MS = 8_000;
+
+/** Junta lo que se sabe del lead y le pregunta a la IA (ver revision-ia.ts). null = sin configurar. Nunca lanza. */
+async function opinionIa(lead: LeadIdentidad, nombreLead: string, validacion: Record<string, unknown>, candidatos: Candidato[]): Promise<Record<string, unknown> | null> {
+  if (!revisionIaConfigurada()) return null;
+  const dni = normalizarDni(lead.dni) || lead.dni.trim();
+  const correo = (lead.correo ?? "").trim();
+  let reloj: ReturnType<typeof setTimeout> | undefined;
+  const enOracle = correo
+    ? await Promise.race([
+        contactosPorCorreo(correo).catch(() => null),
+        new Promise<null>((r) => {
+          reloj = setTimeout(() => r(null), ESPERA_CORREO_ORACLE_MS);
+        }),
+      ])
+    : [];
+  clearTimeout(reloj);
+  const oficial = typeof validacion.nombre_oficial === "string" ? validacion.nombre_oficial : null;
+  const r = await revisarConIa({
+    escrito: { nombre: nombreLead, dni, correo },
+    titular_del_dni_escrito: oficial ? { dni, nombre: oficial } : null,
+    candidatos_por_nombre: candidatos.map((c) => ({ dni: c.documento, nombre: c.nombre })),
+    contactos_oracle: (enOracle ?? []).map((c) => ({ dni: c.documento.trim(), nombre: c.nombre, coincide_en: ["correo"] })),
   });
+  return { ...r, contactos_con_ese_correo: enOracle ? enOracle.length : "Oracle no respondió a tiempo" };
 }
 
 /**
@@ -479,7 +515,7 @@ export async function validarDni(lead: LeadIdentidad, umbral?: number | null): P
   const b = await pasoBuscarDni(eventos, nombreLead);
   if (!b.ok) return { eventos, salida: { estado: "ERROR", paso: "BUSCAR_DNI_POR_NOMBRE", motivo: b.motivo } };
 
-  const c = await pasoConfirmarDni(eventos, b.valor, umbral);
+  const c = await pasoConfirmarDni(eventos, b.valor, umbral, opinionIa(lead, nombreLead, eventos[0].detalle, b.valor));
   if (!c.ok) return { eventos, salida: { estado: "ERROR", paso: "CONFIRMAR_DNI_ORACLE", motivo: c.motivo } };
   if (c.valor) {
     const x = c.valor.cand;

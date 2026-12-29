@@ -186,6 +186,11 @@ export function contactosPorDocumento(variantes: string[]): Promise<ContactoOrac
   return contactosDonde("PersonDEO_CTRNrodedocumento_c", variantes, true);
 }
 
+/** Contactos con ese correo principal. */
+export function contactosPorCorreo(correo: string): Promise<ContactoOracle[]> {
+  return contactosDonde("EmailAddress", [correo]);
+}
+
 /** Contactos que tienen registrado ese RUC. */
 export function contactosPorRuc(ruc: string): Promise<ContactoOracle[]> {
   return contactosDonde("PersonDEO_CTRRUC_c", [ruc]);
