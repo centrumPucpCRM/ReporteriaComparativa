@@ -79,7 +79,6 @@ export const NOTA: Partial<Record<PasoId, { texto: string | string[]; correo?: b
   ACTUALIZAR_CONTACTO: { texto: ["🔒 DNI/nombre validados no se editan", "falta un campo → de Oracle (sin «no deseo»)"] },
   CREAR_CONTACTO: { texto: "🔒 marca DNI/nombre como validados" },
   UNIFICAR_CONTACTOS: { texto: ["2+ con el DNI → al del lead más reciente", "el que queda vacío se elimina"] },
-  REVISAR_CON_IA: { texto: "solo observa" },
   CONFIRMAR_DNI_ORACLE: { texto: ["excluye", "«no contactar»"] },
   REGLA_VENDEDORES: { texto: "programa sin territorio: se detiene" },
   REGLA_HISTORIAL: { texto: "último año · si Oracle falla, no va a ruleta" },
@@ -253,15 +252,16 @@ function identidad(): DisposicionH {
   const YT = yTerminal(Y2);
   const YM = (Y1 + Y2) / 2 + 4; // altura de los textos de las líneas verticales
   const pos: Partial<Record<PasoId, PosH>> = {
-    VALIDAR_DNI: { x: 250, y: Y1, decision: true, etiqueta: "arriba" },
-    TIENE_RUC: { x: 950, y: Y1, decision: true, etiqueta: "arriba" },
+    VALIDAR_DNI: { x: 235, y: Y1, decision: true, etiqueta: "arriba" },
+    TIENE_RUC: { x: 958, y: Y1, decision: true, etiqueta: "arriba" },
     ES_CORRECCION: { x: 1360, y: Y1, decision: true, etiqueta: "arriba" },
-    DNI_EXTRANJERO_ORACLE: { x: 368, y: Y2, decision: true, etiqueta: "abajo" },
-    BUSCAR_DNI_POR_NOMBRE: { x: 478, y: Y2, etiqueta: "abajo" },
-    REVISAR_CON_IA: { x: 588, y: Y2, etiqueta: "abajo" },
-    CONFIRMAR_DNI_ORACLE: { x: 698, y: Y2, decision: true, etiqueta: "abajo" },
-    NOTIFICAR_DNI: { x: 808, y: Y2, etiqueta: "der" },
-    VALIDAR_RUC: { x: 1020, y: Y2, decision: true, etiqueta: "abajo" },
+    DNI_EXTRANJERO_ORACLE: { x: 336, y: Y2, decision: true, etiqueta: "abajo" },
+    BUSCAR_DNI_POR_NOMBRE: { x: 432, y: Y2, etiqueta: "abajo" },
+    CONFIRMAR_DNI_ORACLE: { x: 528, y: Y2, etiqueta: "abajo" },
+    REVISAR_CON_IA: { x: 624, y: Y2, etiqueta: "abajo" },
+    DECIDIR_CON_IA: { x: 720, y: Y2, decision: true, etiqueta: "abajo" },
+    NOTIFICAR_DNI: { x: 816, y: Y2, etiqueta: "der" },
+    VALIDAR_RUC: { x: 1025, y: Y2, decision: true, etiqueta: "abajo" },
     NOTIFICAR_RUC: { x: 1140, y: Y2, etiqueta: "der" },
     DESATORAR_ORIGINAL: { x: 1360, y: Y2, etiqueta: "abajo" },
   };
@@ -270,13 +270,13 @@ function identidad(): DisposicionH {
   const ruc = f.p("TIENE_RUC");
   const ec = f.p("ES_CORRECCION");
   const ext = f.p("DNI_EXTRANJERO_ORACLE");
-  const con = f.p("CONFIRMAR_DNI_ORACLE");
+  const dec = f.p("DECIDIR_CON_IA");
   const vr = f.p("VALIDAR_RUC");
   const des = f.p("DESATORAR_ORIGINAL");
-  const miniDni: PasoId[] = ["DNI_EXTRANJERO_ORACLE", "BUSCAR_DNI_POR_NOMBRE", "REVISAR_CON_IA", "CONFIRMAR_DNI_ORACLE", "NOTIFICAR_DNI"];
-  const trasExtranjero: PasoId[] = ["BUSCAR_DNI_POR_NOMBRE", "REVISAR_CON_IA", "CONFIRMAR_DNI_ORACLE", "NOTIFICAR_DNI"];
+  const miniDni: PasoId[] = ["DNI_EXTRANJERO_ORACLE", "BUSCAR_DNI_POR_NOMBRE", "CONFIRMAR_DNI_ORACLE", "REVISAR_CON_IA", "DECIDIR_CON_IA", "NOTIFICAR_DNI"];
+  const trasExtranjero: PasoId[] = ["BUSCAR_DNI_POR_NOMBRE", "CONFIRMAR_DNI_ORACLE", "REVISAR_CON_IA", "DECIDIR_CON_IA", "NOTIFICAR_DNI"];
   const conRuc = usada("VALIDAR_RUC");
-  const X_DESVIO = 310;
+  const X_DESVIO = 290;
 
   // DNI: coincide → sigue derecho · no pasa → baja al desvío, del que vuelve a subir con un «sí»
   f.camino("VALIDAR_DNI-TIENE_RUC-directo", "VALIDAR_DNI", "TIENE_RUC", "base", [[der(dni), Y1], [izq(ruc), Y1]], noUsada(...miniDni), { texto: "coincide ≥80%", x: der(dni) + 14, y: Y1 - 8, ancla: "start" });
@@ -286,14 +286,16 @@ function identidad(): DisposicionH {
     "DNI_EXTRANJERO_ORACLE-vuelta", "DNI_EXTRANJERO_ORACLE", "TIENE_RUC", "base", [[ext.x, arriba(ext)], [ext.x, Y1], [izq(ruc), Y1]],
     [...usada("DNI_EXTRANJERO_ORACLE"), ...noUsada(...trasExtranjero)], { texto: "sí · salta la regla", x: ext.x + 8, y: YM, ancla: "start" }, "DNI_EXTRANJERO_ORACLE",
   );
-  // Las solicitudes de antes del 30/12/2026 no tienen evento de la IA: las dos líneas se encienden con la búsqueda.
-  f.fila("BUSCAR_DNI_POR_NOMBRE", "REVISAR_CON_IA", "base", undefined, usada("BUSCAR_DNI_POR_NOMBRE"));
-  f.fila("REVISAR_CON_IA", "CONFIRMAR_DNI_ORACLE", "base", undefined, usada("BUSCAR_DNI_POR_NOMBRE"));
+  // Las solicitudes de antes del 30/12/2026 no tienen eventos de la IA: todo el tramo se enciende con la búsqueda.
+  const busco = usada("BUSCAR_DNI_POR_NOMBRE");
+  f.fila("BUSCAR_DNI_POR_NOMBRE", "CONFIRMAR_DNI_ORACLE", "base", undefined, busco);
+  f.fila("CONFIRMAR_DNI_ORACLE", "REVISAR_CON_IA", "base", undefined, busco);
+  f.fila("REVISAR_CON_IA", "DECIDIR_CON_IA", "base", undefined, busco);
   f.camino(
-    "CONFIRMAR_DNI_ORACLE-vuelta", "CONFIRMAR_DNI_ORACLE", "TIENE_RUC", "base", [[con.x, arriba(con)], [con.x, Y1], [izq(ruc), Y1]],
-    [...usada("CONFIRMAR_DNI_ORACLE"), ...noUsada("NOTIFICAR_DNI")], { texto: "sí · usa ese documento", x: con.x + 8, y: YM, ancla: "start" }, "CONFIRMAR_DNI_ORACLE",
+    "DECIDIR_CON_IA-vuelta", "DECIDIR_CON_IA", "TIENE_RUC", "base", [[dec.x, arriba(dec)], [dec.x, Y1], [izq(ruc), Y1]],
+    [...busco, ...noUsada("NOTIFICAR_DNI"), ...usada("TIENE_RUC")], { texto: "sí · usa ese documento", x: dec.x + 8, y: YM, ancla: "start" },
   );
-  f.fila("CONFIRMAR_DNI_ORACLE", "NOTIFICAR_DNI", "base", "no", usada("NOTIFICAR_DNI"));
+  f.fila("DECIDIR_CON_IA", "NOTIFICAR_DNI", "base", "no", usada("NOTIFICAR_DNI"));
   f.termina("NOTIFICAR_DNI", "ambar", YT);
 
   // RUC: sin RUC → sigue derecho · con RUC → baja a validarlo; si existe vuelve a subir

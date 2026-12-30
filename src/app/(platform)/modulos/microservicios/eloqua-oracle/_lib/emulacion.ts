@@ -518,7 +518,7 @@ function describir(r: ResultadoIdentidad): string {
   if (d?.estado === "VALIDADO") partes.push(`DNI ${d.dni} válido · ${d.nombreOficial} (${pct(d.coincidencia)})`);
   if (d?.estado === "CORREGIDO") {
     const conf = r.eventos.find((e) => e.paso === "CONFIRMAR_DNI_ORACLE")?.detalle as { mejor?: { party_number?: string } } | undefined;
-    partes.push(`corregido a ${d.dni} · ${d.nombreOficial} (${pct(d.coincidencia)}, en Oracle${conf?.mejor?.party_number ? ` ${conf.mejor.party_number}` : ""})`);
+    partes.push(`corregido a ${d.dni} · ${d.nombreOficial} (${pct(d.coincidencia)}${d.umbral != null ? `, en Oracle${conf?.mejor?.party_number ? ` ${conf.mejor.party_number}` : ""}` : ", decisión IA"})`);
   }
   if (d?.estado === "EXTRANJERO") partes.push(`documento extranjero (${d.digitos} dígitos): se salta la regla`);
   const rc = r.ruc;

@@ -134,11 +134,13 @@ export function decision(e: EventoPaso): { texto: string; tono: "verde" | "rojo"
     case "REVISAR_CON_IA": {
       const quien = d.dni ? ` · ${d.nombre ? `${d.nombre}, ` : ""}DNI ${d.dni}` : "";
       const que = d.decision === "SEGURO" ? "Seguro" : d.decision === "PROBABLE" ? "Probable" : "No se sabe";
-      return { texto: `${que}${quien} (solo observa)`, tono: d.decision === "SEGURO" ? "verde" : d.decision === "PROBABLE" ? "ambar" : "gris" };
+      return { texto: `${que}${quien}`, tono: d.decision === "SEGURO" ? "verde" : d.decision === "PROBABLE" ? "ambar" : "gris" };
     }
+    case "DECIDIR_CON_IA":
+      return d.pasa ? { texto: `Pasa · DNI ${d.dni} · ${d.nombre_oficial}`, tono: "verde" } : { texto: `No pasa · ${d.motivo}`, tono: "ambar" };
     case "CONFIRMAR_DNI_ORACLE": {
       const m = d.mejor as Record<string, unknown> | undefined;
-      if (m?.en_oracle) return { texto: `Sí · ${m.dni ?? m.ruc} (${m.coincidencia}) ya está en Oracle: sigue con ese documento`, tono: "verde" };
+      if (m?.en_oracle) return { texto: `Sí · ${m.dni ?? m.ruc} (${m.coincidencia}) ya está en Oracle`, tono: "verde" };
       if (d.ninguna_pasa) return { texto: `No · ninguna de las ${d.de} pasa la regla`, tono: "ambar" };
       return { texto: d.ninguna_mayor_a ? `No · ninguna llega a ${d.ninguna_mayor_a}` : "No · ninguna de las que pasan la regla está en Oracle", tono: "ambar" };
     }

@@ -9,6 +9,7 @@ import {
   buscarContacto,
   pasoBuscarDni,
   pasoConfirmarDni,
+  pasoDecidirConIa,
   pasoRevisarConIa,
   pasoDecisionContacto,
   pasoDocumentoExtranjero,
@@ -88,11 +89,14 @@ export async function probarPasoUnitario(paso: PasoId, e: EntradaPrueba, umbralC
       await pasoBuscarDni(eventos, obligatorio("nombre", "el nombre"));
       return eventos;
 
-    case "REVISAR_CON_IA": {
+    case "REVISAR_CON_IA":
+    case "DECIDIR_CON_IA": {
       const lead = { dni: obligatorio("dni", "el DNI"), nombre: obligatorio("nombre", "el nombre"), correo: campo("correo"), ruc: "", empresa: "" };
       const v = await pasoValidarDni(eventos, lead.dni, lead.nombre);
       const b = v.ok ? await pasoBuscarDni(eventos, lead.nombre) : v;
-      if (v.ok && b.ok && b.valor) await pasoRevisarConIa(eventos, lead, eventos[0].detalle, b.valor);
+      if (!v.ok || !b.ok || !b.valor) return eventos;
+      const r = await pasoRevisarConIa(eventos, lead, eventos[0].detalle, b.valor);
+      if (paso === "DECIDIR_CON_IA" && r.ok && r.valor) await pasoDecidirConIa(eventos, r.valor, null);
       return eventos;
     }
 

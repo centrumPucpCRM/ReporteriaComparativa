@@ -3,7 +3,7 @@
  *
  *   VALIDAR_DNI ── sí ─────────────────────────────────────────────┐
  *     └ no → DNI_EXTRANJERO_ORACLE ── sí (se salta la regla) ──────┤
- *              └ no → BUSCAR_DNI_POR_NOMBRE → REVISAR_CON_IA → CONFIRMAR_DNI_ORACLE ┤ sí (sigue con ese DNI)
+ *              └ no → BUSCAR_DNI_POR_NOMBRE → CONFIRMAR_DNI_ORACLE → REVISAR_CON_IA → DECIDIR_CON_IA ┤ sí
  *                                                └ no → NOTIFICAR_DNI → EN ESPERA
  *   TIENE_RUC ── no ───────────────────────────────────────────────┐
  *     └ sí → VALIDAR_RUC ── existe (o no empieza con 20) ──────────┤
@@ -24,7 +24,7 @@ import { campoPayload, normalizarDni, variantesDni, type PasoId, type ResultadoE
 import { contactosPorCorreo, contactosPorDocumento, programasPorCodigo, type ContactoOracle } from "@/lib/oracle-crm";
 import { probarCorreo, probarTelefono, remitenteConfirmacion } from "./contacto";
 import { remitenteDePrograma } from "./remitente-whatsapp";
-import { revisarConIa, revisionIaConfigurada } from "./revision-ia";
+import { decidirConIa, revisarConIa, revisionIaConfigurada, type EntradaRevision, type Evaluacion, type PersonaRevisada, type RespuestaIa } from "./revision-ia";
 import { apiReniecConfigurada, buscarDniExterno, type FichaExterna } from "./externa";
 import { buscarDni, buscarPersonasPorNombre, buscarRuc, type Candidato } from "./padron";
 import {
@@ -254,7 +254,6 @@ export function umbralDni(configurado?: number | null): { valor: number; porDefe
     : { valor: UMBRAL_IDENTIDAD, porDefecto: true };
 }
 
-/** VALIDAR_DNI: padrón de SUNAT y, si no está, la fuente externa; el nombre tiene que coincidir ≥80%. */
 interface OficialDni {
   /** PATERNO MATERNO NOMBRES (para comparar con lo que escribió la persona). */
   nombre: string;
@@ -272,6 +271,44 @@ const oficialDeFicha = (f: FichaExterna): OficialDni => ({
   fuente: f.fuente,
 });
 
+/** El titular de un DNI, según la fuente que responda. `oficial` null = nadie lo tiene (o la API falló: `errorExterno`). */
+async function buscarOficial(dni: string): Promise<{ oficial: OficialDni | null; externa: Record<string, unknown> | undefined; errorExterno: string }> {
+  // Fuente principal: la API de RENIEC (Decolecta), que trae nombres y apellidos separados (pedido del usuario,
+  // 10/12/2026). El padrón de SUNAT queda de respaldo (la API no respondió o no tiene el DNI); sin la API
+  // configurada, el orden de antes: padrón y luego eldni.com.
+  let oficial = null as OficialDni | null; // con "as": se asigna dentro de consultarExterna
+  let externa: Record<string, unknown> | undefined;
+  let errorExterno = "";
+  const consultarExterna = async () => {
+    const r = await buscarDniExterno(dni);
+    if ("error" in r) {
+      errorExterno = r.error;
+      externa = { error: r.error };
+      return;
+    }
+    externa = { fuente: r.encontrado ? r.ficha.fuente : r.fuente, desde_cache: r.desdeCache };
+    if (r.encontrado) oficial = oficialDeFicha(r.ficha);
+  };
+  const usarApi = apiReniecConfigurada();
+  if (usarApi) await consultarExterna();
+  if (!oficial) {
+    const ficha = await buscarDni(dni);
+    if (ficha) {
+      oficial = {
+        nombre: ficha.nombre,
+        partido: dividirNombre(ficha.nombre),
+        separado: false,
+        fuente: errorExterno ? "Padrón SUNAT (la API de RENIEC no respondió)" : "Padrón SUNAT",
+        estado_sunat: ficha.estado,
+      };
+    } else if (!usarApi) {
+      await consultarExterna();
+    }
+  }
+  return { oficial, externa, errorExterno };
+}
+
+/** VALIDAR_DNI: padrón de SUNAT y, si no está, la fuente externa; el nombre tiene que coincidir ≥80%. */
 export function pasoValidarDni(eventos: EventoPaso[], documento: string, nombreLead: string) {
   return correr(eventos, "VALIDAR_DNI", async () => {
     if (!documento.replace(/\D/g, "")) {
@@ -281,38 +318,7 @@ export function pasoValidarDni(eventos: EventoPaso[], documento: string, nombreL
     if (!dni) {
       return { detalle: { documento, valido: false, motivo: "No es un DNI peruano (8 dígitos)" }, valor: null };
     }
-    // Fuente principal: la API de RENIEC (Decolecta), que trae nombres y apellidos separados (pedido del usuario,
-    // 10/12/2026). El padrón de SUNAT queda de respaldo (la API no respondió o no tiene el DNI); sin la API
-    // configurada, el orden de antes: padrón y luego eldni.com.
-    let oficial = null as OficialDni | null; // con "as": se asigna dentro de consultarExterna
-    let externa: Record<string, unknown> | undefined;
-    let errorExterno = "";
-    const consultarExterna = async () => {
-      const r = await buscarDniExterno(dni);
-      if ("error" in r) {
-        errorExterno = r.error;
-        externa = { error: r.error };
-        return;
-      }
-      externa = { fuente: r.encontrado ? r.ficha.fuente : r.fuente, desde_cache: r.desdeCache };
-      if (r.encontrado) oficial = oficialDeFicha(r.ficha);
-    };
-    const usarApi = apiReniecConfigurada();
-    if (usarApi) await consultarExterna();
-    if (!oficial) {
-      const ficha = await buscarDni(dni);
-      if (ficha) {
-        oficial = {
-          nombre: ficha.nombre,
-          partido: dividirNombre(ficha.nombre),
-          separado: false,
-          fuente: errorExterno ? "Padrón SUNAT (la API de RENIEC no respondió)" : "Padrón SUNAT",
-          estado_sunat: ficha.estado,
-        };
-      } else if (!usarApi) {
-        await consultarExterna();
-      }
-    }
+    const { oficial, externa, errorExterno } = await buscarOficial(dni);
     // Sin fuente no se puede concluir que el DNI no exista: es un fallo técnico, se reintenta.
     if (!oficial && errorExterno) throw new Error(`El DNI ${dni} no se pudo consultar (${errorExterno}) y no está en el padrón de SUNAT`);
     if (!oficial) {
@@ -452,9 +458,19 @@ export function pasoConfirmarDni(eventos: EventoPaso[], candidatos: Candidato[],
 /** Tiempo máximo para buscar el correo en Oracle antes de preguntarle a la IA sin ese dato. */
 const ESPERA_CORREO_ORACLE_MS = 8_000;
 
-/** Junta lo que se sabe del lead y le pregunta a la IA (ver revision-ia.ts). null = sin configurar. Nunca lanza. */
-async function opinionIa(lead: LeadIdentidad, nombreLead: string, validacion: Record<string, unknown>, candidatos: Candidato[]): Promise<Record<string, unknown> | null> {
-  if (!revisionIaConfigurada()) return null;
+/** Los contactos con ese correo, con el titular real de su DNI: en Oracle el nombre puede ser el que alguien escribió en un formulario. */
+export async function conNombreOficial(contactos: PersonaRevisada[], titular: PersonaRevisada | null): Promise<EntradaRevision["contactos_oracle"]> {
+  return Promise.all(
+    contactos.slice(0, 5).map(async (c) => {
+      const dni = dniValido(c.dni);
+      const oficial = !dni ? null : dni === titular?.dni ? titular.nombre : ((await buscarOficial(dni).catch(() => null))?.oficial?.nombre ?? null);
+      return { ...c, nombre_oficial_de_ese_dni: oficial, coincide_en: ["correo"] };
+    }),
+  );
+}
+
+/** Junta lo que se sabe del lead para la IA (ver revision-ia.ts). */
+async function reunirEvidencia(lead: LeadIdentidad, nombreLead: string, validacion: Record<string, unknown>, candidatos: Candidato[]): Promise<{ entrada: EntradaRevision; contactosConEseCorreo: number | string }> {
   const dni = normalizarDni(lead.dni) || lead.dni.trim();
   const correo = (lead.correo ?? "").trim();
   let reloj: ReturnType<typeof setTimeout> | undefined;
@@ -468,25 +484,113 @@ async function opinionIa(lead: LeadIdentidad, nombreLead: string, validacion: Re
     : [];
   clearTimeout(reloj);
   const oficial = typeof validacion.nombre_oficial === "string" ? validacion.nombre_oficial : null;
-  const r = await revisarConIa({
+  const entrada: EntradaRevision = {
     escrito: { nombre: nombreLead, dni, correo },
     titular_del_dni_escrito: oficial ? { dni, nombre: oficial } : null,
     candidatos_por_nombre: candidatos.map((c) => ({ dni: c.documento, nombre: c.nombre })),
-    contactos_oracle: (enOracle ?? []).map((c) => ({ dni: c.documento.trim(), nombre: c.nombre, coincide_en: ["correo"] })),
-  });
-  return { ...r, contactos_con_ese_correo: enOracle ? enOracle.length : "Oracle no respondió a tiempo" };
+    contactos_oracle: await conNombreOficial((enOracle ?? []).map((c) => ({ dni: c.documento.trim(), nombre: c.nombre })), oficial ? { dni, nombre: oficial } : null),
+  };
+  return { entrada, contactosConEseCorreo: enOracle ? enOracle.length : "Oracle no respondió a tiempo" };
 }
 
 /**
- * REVISAR_CON_IA (modo observación): anota lo que opina la IA y no cambia a quién se elige. Nunca detiene el flujo: sin
- * clave, sin saldo o sin respuesta queda OMITIDO con el motivo. `validacion` = el detalle del evento VALIDAR_DNI.
+ * REVISAR_CON_IA («Evaluación»): de quién cree la IA que es la solicitud. Nunca detiene el flujo: sin clave, sin saldo o
+ * sin respuesta queda OMITIDO con el motivo y `valor` null (vale la regla anterior). `validacion` = el detalle de VALIDAR_DNI.
  */
 export function pasoRevisarConIa(eventos: EventoPaso[], lead: LeadIdentidad, validacion: Record<string, unknown>, candidatos: Candidato[]) {
-  return correr(eventos, "REVISAR_CON_IA", async () => {
-    const ia = await opinionIa(lead, lead.nombre.replace(/\s+/g, " ").trim(), validacion, candidatos).catch((e) => ({ error: mensaje(e) }) as Record<string, unknown>);
-    if (!ia) return { resultado: "OMITIDO", detalle: { motivo: "Falta configurar la clave de OpenAI (OPENAI_API_KEY)" }, valor: null };
-    if (ia.error) return { resultado: "OMITIDO", detalle: { motivo: `La IA no respondió: ${String(ia.error)}`, ...ia }, valor: null };
-    return { detalle: ia, valor: null };
+  return correr<{ entrada: EntradaRevision; evaluacion: RespuestaIa } | null>(eventos, "REVISAR_CON_IA", async () => {
+    if (!revisionIaConfigurada()) return { resultado: "OMITIDO", detalle: { motivo: "Falta configurar la clave de OpenAI (OPENAI_API_KEY)" }, valor: null };
+    const { entrada, contactosConEseCorreo } = await reunirEvidencia(lead, lead.nombre.replace(/\s+/g, " ").trim(), validacion, candidatos);
+    const ia: Evaluacion = await revisarConIa(entrada);
+    const detalle = { ...ia, contactos_con_ese_correo: contactosConEseCorreo };
+    if (ia.error !== undefined) return { resultado: "OMITIDO", detalle: { motivo: `La IA no respondió: ${ia.error}`, ...detalle }, valor: null };
+    return { detalle, valor: { entrada, evaluacion: ia } };
+  });
+}
+
+/** El DNI con el que sigue la solicitud tras la decisión. */
+export interface Elegido {
+  dni: string;
+  nombre: string;
+  coincidencia: number;
+  fuente: string;
+}
+
+/** Lo que consulta la decisión fuera de este archivo (las pruebas lo reemplazan). */
+export interface FuentesDecision {
+  titular: (dni: string) => Promise<string | null>;
+  contactos: (dni: string) => Promise<{ noContactar: boolean }[]>;
+  decidir: typeof decidirConIa;
+}
+const FUENTES_DECISION: FuentesDecision = {
+  titular: async (dni) => (await buscarOficial(dni).catch(() => null))?.oficial?.nombre ?? null,
+  contactos: (dni) => contactosPorDocumento(variantesDni(dni)),
+  decidir: decidirConIa,
+};
+
+/**
+ * DECIDIR_CON_IA («Decisión»): si la solicitud sigue y con qué DNI (null = se notifica al cliente).
+ * - Evaluación SEGURO → sigue. Si el DNI solo aparece en Oracle, su nombre oficial tiene que pasar la regla del 80%; si no, se
+ *   trata como PROBABLE.
+ * - PROBABLE → una segunda IA reevalúa con más razonamiento y decide. Si no responde, no pasa.
+ * - NO_SE_SABE → no pasa.
+ * - Sin evaluación (la IA no respondió) → la regla anterior: la coincidencia por nombre que ya está en Oracle.
+ * Siempre: el DNI elegido tiene titular conocido y, si es distinto al escrito, su contacto no pidió «no contactar».
+ */
+export function pasoDecidirConIa(
+  eventos: EventoPaso[],
+  revision: { entrada: EntradaRevision; evaluacion: RespuestaIa } | null,
+  porRegla: Candidato | null,
+  fuentes: FuentesDecision = FUENTES_DECISION,
+) {
+  return correr<Elegido | null>(eventos, "DECIDIR_CON_IA", async () => {
+    if (!revision) {
+      const motivo = `La IA no evaluó: vale la regla anterior (${porRegla ? "la coincidencia que ya está en Oracle" : "ninguna coincidencia en Oracle"})`;
+      return {
+        resultado: "OMITIDO",
+        detalle: { motivo, pasa: !!porRegla, ...(porRegla ? { dni: porRegla.documento, nombre_oficial: porRegla.nombre } : {}) },
+        valor: porRegla && { dni: porRegla.documento, nombre: porRegla.nombre, coincidencia: porRegla.similitud, fuente: "Padrón SUNAT (búsqueda por nombre)" },
+      };
+    }
+    const { entrada, evaluacion } = revision;
+    const noPasa = (motivo: string, extra: Record<string, unknown> = {}) => ({ detalle: { pasa: false, evaluacion: evaluacion.decision, motivo, ...extra }, valor: null });
+    if (evaluacion.decision === "NO_SE_SABE" || !evaluacion.dni) return noPasa(evaluacion.motivo);
+
+    const escrito = entrada.escrito;
+    const titularDe = async (dni: string) =>
+      (entrada.titular_del_dni_escrito?.dni === dni ? entrada.titular_del_dni_escrito.nombre : null) ??
+      entrada.candidatos_por_nombre.find((c) => c.dni === dni)?.nombre ??
+      entrada.contactos_oracle.find((c) => c.dni === dni)?.nombre_oficial_de_ese_dni ??
+      (await fuentes.titular(dni));
+
+    let dni = evaluacion.dni;
+    let nombre = await titularDe(dni);
+    let motivo = evaluacion.motivo;
+    let segunda: Record<string, unknown> | undefined;
+    const loVioLaIa = entrada.titular_del_dni_escrito?.dni === dni || entrada.candidatos_por_nombre.some((c) => c.dni === dni);
+    const confirmado = !!nombre && (loVioLaIa || pasaNombre(compararNombre(escrito.nombre, nombre)));
+    if (evaluacion.decision !== "SEGURO" || !confirmado) {
+      const d = await fuentes.decidir(entrada, evaluacion, nombre ? { dni, nombre } : null);
+      segunda = { ...d };
+      if (d.error !== undefined) return noPasa(`La segunda revisión no respondió: ${d.error}`, { segunda_revision: segunda });
+      if (d.decision !== "PASA" || !d.dni) return noPasa(d.motivo, { segunda_revision: segunda });
+      motivo = d.motivo;
+      if (d.dni !== dni) {
+        dni = d.dni;
+        nombre = await titularDe(dni);
+      }
+    }
+    const extra = { dni, ...(segunda ? { segunda_revision: segunda } : {}) };
+    if (!nombre) return noPasa(`No se pudo comprobar el nombre oficial del DNI ${dni}`, extra);
+    if (dni !== escrito.dni) {
+      const cs = await fuentes.contactos(dni);
+      if (cs.length && cs.every((c) => c.noContactar)) return noPasa("Esa persona pidió no ser contactada (DoNotContactFlag = Y)", extra);
+    }
+    const coincidencia = compararNombre(escrito.nombre, nombre).puntaje;
+    return {
+      detalle: { pasa: true, evaluacion: evaluacion.decision, motivo, ...extra, dni_cambiado: dni !== escrito.dni, nombre_oficial: nombre, coincidencia: pct(coincidencia) },
+      valor: { dni, nombre, coincidencia, fuente: segunda ? "Decisión IA (segunda revisión)" : "Decisión IA" },
+    };
   });
 }
 
@@ -523,30 +627,32 @@ export async function validarDni(lead: LeadIdentidad, umbral?: number | null): P
   const b = await pasoBuscarDni(eventos, nombreLead);
   if (!b.ok) return { eventos, salida: { estado: "ERROR", paso: "BUSCAR_DNI_POR_NOMBRE", motivo: b.motivo } };
 
-  await pasoRevisarConIa(eventos, lead, eventos[0].detalle, b.valor);
-
   const c = await pasoConfirmarDni(eventos, b.valor, umbral);
   if (!c.ok) return { eventos, salida: { estado: "ERROR", paso: "CONFIRMAR_DNI_ORACLE", motivo: c.motivo } };
-  if (c.valor) {
-    const x = c.valor.cand;
-    const separado = await separadoDeApi(x.documento);
+
+  const r = await pasoRevisarConIa(eventos, lead, eventos[0].detalle, b.valor);
+  const d = await pasoDecidirConIa(eventos, r.ok ? r.valor : null, c.valor?.cand ?? null);
+  if (!d.ok) return { eventos, salida: { estado: "ERROR", paso: "DECIDIR_CON_IA", motivo: d.motivo } };
+  if (d.valor) {
+    const x = d.valor;
+    const separado = await separadoDeApi(x.dni);
     return {
       eventos,
       salida: {
-        estado: "CORREGIDO",
-        dni: x.documento,
+        estado: x.dni === normalizarDni(lead.dni) ? "VALIDADO" : "CORREGIDO",
+        dni: x.dni,
         nombreOficial: x.nombre,
         partido: partidoParaGuardar(x.nombre, nombreLead, separado),
-        coincidencia: x.similitud,
-        fuente: "Padrón SUNAT (búsqueda por nombre)",
-        umbral: umbralDni(umbral).valor,
+        coincidencia: x.coincidencia,
+        fuente: x.fuente,
+        ...(r.ok && r.valor ? {} : { umbral: umbralDni(umbral).valor }),
       },
     };
   }
 
   // NOTIFICAR_DNI: lo envía el worker.
   const motivo = eventos[0].detalle.falta_dni
-    ? "No registró su DNI y nadie con su nombre está en Oracle"
+    ? "No registró su DNI y no se pudo identificar por su nombre"
     : String((eventos[0].detalle.motivo as string | undefined) ?? "El DNI no pasó la validación");
   anotar(eventos, { paso: "NOTIFICAR_DNI", resultado: "OMITIDO", duracion_ms: 0, detalle: { motivo: NOTIFICACION_PENDIENTE } });
   return { eventos, salida: { estado: "NO_PASA", motivo } };

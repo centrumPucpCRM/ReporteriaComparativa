@@ -13,7 +13,7 @@ const respuesta = (o: object) => JSON.stringify({ indicios: ["DNI", "CORREO"], m
 const api = (contenido: string, status = 200) =>
   (async () => new Response(JSON.stringify({ choices: [{ message: { content: contenido } }], usage: { prompt_tokens: 700, completion_tokens: 100 } }), { status })) as unknown as typeof fetch;
 
-describe("revisión con IA (modo observación)", () => {
+describe("evaluación con IA", () => {
   it("acepta el DNI escrito o el de un candidato", () => {
     assert.equal(interpretarRespuesta(entrada, respuesta({})).dni, "70010001");
     assert.equal(interpretarRespuesta(entrada, respuesta({ decision: "PROBABLE", dni: "70020001" })).decision, "PROBABLE");
@@ -29,7 +29,7 @@ describe("revisión con IA (modo observación)", () => {
     assert.equal(interpretarRespuesta(entrada, respuesta({ decision: "NO_SE_SABE" })).dni, null);
   });
   it("devuelve la decisión con el nombre oficial y los tokens", async () => {
-    const r = await revisarConIa(entrada, api(respuesta({})));
+    const r = (await revisarConIa(entrada, api(respuesta({})))) as { decision?: string; nombre?: string; tokens?: object };
     assert.equal(r.decision, "SEGURO");
     assert.equal(r.nombre, "LAZARTE QUINTEROS JOSE MIGUEL");
     assert.deepEqual(r.tokens, { entrada: 700, salida: 100 });
@@ -41,7 +41,7 @@ describe("revisión con IA (modo observación)", () => {
   it("nunca lanza: un fallo queda en error y sin decisión", async () => {
     const caida = (async () => { throw new Error("sin red"); }) as unknown as typeof fetch;
     for (const pedir of [caida, api("esto no es json"), api("{}"), api("", 429)]) {
-      const r = await revisarConIa(entrada, pedir);
+      const r = await revisarConIa(entrada, pedir) as { error?: string; decision?: string };
       assert.ok(r.error);
       assert.equal(r.decision, undefined);
     }
