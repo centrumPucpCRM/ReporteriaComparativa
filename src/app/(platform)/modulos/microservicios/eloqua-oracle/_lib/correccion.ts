@@ -71,8 +71,8 @@ export async function avisarCorreccion(
 
   if (!avisar) {
     // El correo ya se envió antes: el paso sigue cumplido, solo que esta vez no hace falta otro aviso.
-    await repo.registrarEventos(ambiente, s.id, [{ paso, resultado: "OK", duracion_ms: 0, detalle: { ...base, sin_correo_nuevo: true, motivo: "El cliente corrigió desde la página y todavía no coincide: ahí mismo ve el motivo, no se envió otro correo" } }]);
-    resumen = "el cliente sigue corrigiendo desde la página";
+    await repo.registrarEventos(ambiente, s.id, [{ paso, resultado: "OK", duracion_ms: 0, detalle: { ...base, sin_correo_nuevo: true, motivo: "Todavía no coincide. No se envió un correo nuevo: el enlace de corrección sigue vigente" } }]);
+    resumen = "sigue en espera del cliente, sin otro correo";
   } else if (!correo || s.correo_valido === false) {
     await repo.registrarEventos(ambiente, s.id, [{ paso, resultado: "OMITIDO", duracion_ms: 0, detalle: { ...base, motivo: "No hay un correo válido al cual enviar el enlace de corrección" } }]);
     resumen = "sin correo válido para avisar al cliente";
