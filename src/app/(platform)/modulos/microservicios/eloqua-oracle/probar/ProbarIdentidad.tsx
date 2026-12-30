@@ -131,6 +131,11 @@ export function decision(e: EventoPaso): { texto: string; tono: "verde" | "rojo"
         texto: `${d.coincidencias} coincidencia(s)${d.pasan_la_regla != null ? ` · ${d.pasan_la_regla} pasan la regla` : d.mejor ? ` · la mejor ${d.mejor}` : ""}`,
         tono: "gris",
       };
+    case "REVISAR_CON_IA": {
+      const quien = d.dni ? ` · ${d.nombre ? `${d.nombre}, ` : ""}DNI ${d.dni}` : "";
+      const que = d.decision === "SEGURO" ? "Seguro" : d.decision === "PROBABLE" ? "Probable" : "No se sabe";
+      return { texto: `${que}${quien} (solo observa)`, tono: d.decision === "SEGURO" ? "verde" : d.decision === "PROBABLE" ? "ambar" : "gris" };
+    }
     case "CONFIRMAR_DNI_ORACLE": {
       const m = d.mejor as Record<string, unknown> | undefined;
       if (m?.en_oracle) return { texto: `Sí · ${m.dni ?? m.ruc} (${m.coincidencia}) ya está en Oracle: sigue con ese documento`, tono: "verde" };

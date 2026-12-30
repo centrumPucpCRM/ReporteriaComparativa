@@ -220,9 +220,10 @@ const POS: Record<PasoId, Pos> = {
   CONTACTO_VALIDO: { x: EJE, y: 375, decision: true, etiqueta: "izq" },
   SIN_CONTACTO_VALIDO: { x: LADO, y: 375, etiqueta: "der" },
   VALIDAR_DNI: { x: EJE, y: 520, decision: true, etiqueta: "izq" },
-  DNI_EXTRANJERO_ORACLE: { x: LADO, y: 590, decision: true, etiqueta: "der" },
-  BUSCAR_DNI_POR_NOMBRE: { x: LADO, y: 680, etiqueta: "der" },
-  CONFIRMAR_DNI_ORACLE: { x: LADO, y: 770, decision: true, etiqueta: "der" },
+  DNI_EXTRANJERO_ORACLE: { x: LADO, y: 565, decision: true, etiqueta: "der" },
+  BUSCAR_DNI_POR_NOMBRE: { x: LADO, y: 638, etiqueta: "der" },
+  REVISAR_CON_IA: { x: LADO, y: 711, etiqueta: "der" },
+  CONFIRMAR_DNI_ORACLE: { x: LADO, y: 784, decision: true, etiqueta: "der" },
   NOTIFICAR_DNI: { x: LADO, y: 860, etiqueta: "der" },
   TIENE_RUC: { x: EJE, y: 1020, decision: true, etiqueta: "der" },
   VALIDAR_RUC: { x: EJE, y: 1110, decision: true, etiqueta: "izq" },
@@ -358,12 +359,12 @@ function construirAristas(): Arista[] {
    * eje. `extranjero` (solo DNI) = decisión previa que salta la regla.
    */
   const identidad = (o: {
-    desde: PasoId; hacia: PasoId; extranjero?: PasoId; buscar: PasoId; confirmar: PasoId; notificar: PasoId;
+    desde: PasoId; hacia: PasoId; extranjero?: PasoId; buscar: PasoId; ia: PasoId; confirmar: PasoId; notificar: PasoId;
     noPasa: string; pasa: string; base?: Condicion[];
   }) => {
     const base = o.base ?? [];
-    const mini = [o.extranjero, o.buscar, o.confirmar, o.notificar].filter(Boolean) as PasoId[];
-    const trasExtranjero: PasoId[] = [o.buscar, o.confirmar, o.notificar];
+    const mini = [o.extranjero, o.buscar, o.ia, o.confirmar, o.notificar].filter(Boolean) as PasoId[];
+    const trasExtranjero: PasoId[] = [o.buscar, o.ia, o.confirmar, o.notificar];
     const d = POS[o.desde];
     const primero = mini[0];
     out.push({
@@ -378,7 +379,8 @@ function construirAristas(): Arista[] {
         etiqueta: { texto: "no", x: LADO + 10, y: (abajo(o.extranjero) + arriba(o.buscar)) / 2 + 4, ancla: "start" },
       });
     }
-    recta(o.buscar, o.confirmar, "base", { si: [...base, { nodos: [o.buscar], usada: true }] });
+    recta(o.buscar, o.ia, "base", { si: [...base, { nodos: [o.buscar], usada: true }] });
+    recta(o.ia, o.confirmar, "base", { si: [...base, { nodos: [o.buscar], usada: true }] });
     vuelta(o.confirmar, o.hacia, "sí · usa ese documento", [...base, { nodos: [o.confirmar], usada: true }, { nodos: [o.notificar], usada: false }]);
     recta(o.confirmar, o.notificar, "base", {
       si: [...base, { nodos: [o.notificar], usada: true }],
@@ -426,7 +428,7 @@ function construirAristas(): Arista[] {
   });
   identidad({
     desde: "VALIDAR_DNI", hacia: "TIENE_RUC", extranjero: "DNI_EXTRANJERO_ORACLE",
-    buscar: "BUSCAR_DNI_POR_NOMBRE", confirmar: "CONFIRMAR_DNI_ORACLE", notificar: "NOTIFICAR_DNI",
+    buscar: "BUSCAR_DNI_POR_NOMBRE", ia: "REVISAR_CON_IA", confirmar: "CONFIRMAR_DNI_ORACLE", notificar: "NOTIFICAR_DNI",
     noPasa: "no existe o nombre <80%", pasa: "coincide ≥80%",
   });
 
@@ -639,6 +641,7 @@ const ICONO: Record<PasoId, string> = {
   DNI_EXTRANJERO_ORACLE:
     "M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z",
   BUSCAR_DNI_POR_NOMBRE: IC_BUSCAR_LISTA,
+  REVISAR_CON_IA: "M11 4l1.8 5.2L18 11l-5.2 1.8L11 18l-1.8-5.2L4 11l5.2-1.8L11 4zM19 3v4m-2-2h4M18 17v4m-2-2h4",
   CONFIRMAR_DNI_ORACLE: IC_BASE_DATOS,
   NOTIFICAR_DNI: IC_CAMPANA,
   TIENE_RUC:

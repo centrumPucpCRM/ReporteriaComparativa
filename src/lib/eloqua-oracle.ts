@@ -75,6 +75,7 @@ export const PASOS = [
   { id: "VALIDAR_DNI", label: "Validar DNI", nivel: "solicitud" },
   { id: "DNI_EXTRANJERO_ORACLE", label: "¿Documento extranjero?", nivel: "solicitud" },
   { id: "BUSCAR_DNI_POR_NOMBRE", label: "Buscar DNI por nombre", nivel: "solicitud" },
+  { id: "REVISAR_CON_IA", label: "Revisión con IA", nivel: "solicitud" },
   { id: "CONFIRMAR_DNI_ORACLE", label: "¿Alguno ≥80% en Oracle?", nivel: "solicitud" },
   { id: "NOTIFICAR_DNI", label: "Notificar al cliente", nivel: "solicitud" },
   { id: "TIENE_RUC", label: "¿Tiene RUC?", nivel: "solicitud" },
@@ -207,6 +208,7 @@ export const ETAPAS: { id: EtapaId; titulo: string; descripcion: string; pasos: 
       "VALIDAR_DNI",
       "DNI_EXTRANJERO_ORACLE",
       "BUSCAR_DNI_POR_NOMBRE",
+      "REVISAR_CON_IA",
       "CONFIRMAR_DNI_ORACLE",
       "NOTIFICAR_DNI",
       "TIENE_RUC",
@@ -251,6 +253,7 @@ export const PASOS_CONSTRUIDOS: PasoId[] = [
   "VALIDAR_DNI",
   "DNI_EXTRANJERO_ORACLE",
   "BUSCAR_DNI_POR_NOMBRE",
+  "REVISAR_CON_IA",
   "CONFIRMAR_DNI_ORACLE",
   "TIENE_RUC",
   "VALIDAR_RUC",
@@ -304,6 +307,8 @@ export const DESCRIPCION_PASO: Record<PasoId, string> = {
   DNI_EXTRANJERO_ORACLE:
     "La validación es solo para peruanos. Revisa la cantidad de dígitos del documento: si no es un DNI peruano (8 dígitos; acepta los que perdieron ceros a la izquierda, 5 a 7) es extranjero (carné de extranjería, pasaporte…), se salta la regla y sigue. Si es DNI peruano, busca por nombre.",
   BUSCAR_DNI_POR_NOMBRE: "Busca por nombre completo en el servicio de identidad y trae las 10 mejores coincidencias, cada una con su % de coincidencia.",
+  REVISAR_CON_IA:
+    "Una IA (OpenAI) mira lo que escribió el cliente (nombre, DNI y correo), el titular de ese DNI, las 10 coincidencias por nombre y los contactos de Oracle con el mismo correo, y dice de quién cree que es la solicitud: SEGURO, PROBABLE o NO_SE_SABE, con el DNI y el motivo. Por ahora solo observa: queda anotado y no cambia el resultado. Si no hay clave, saldo o respuesta, el paso queda omitido con el motivo y el flujo sigue igual. El celular no se envía.",
   CONFIRMAR_DNI_ORACLE:
     "¿Alguna coincidencia tiene el umbral o más (80% por defecto; se configura al hacer clic en este paso y vacío vuelve a 80%) y su DNI ya está en Oracle (Contact, PersonDEO_CTRNrodedocumento_c)? El evento guarda el umbral con el que se aceptó. Antes se descartan los candidatos cuyo contacto en Oracle marcó que no desea ser contactado por ningún medio (DoNotContactFlag, nombre por confirmar). Sí → sigue con ese DNI y el nombre oficial. No → se notifica al cliente.",
   NOTIFICAR_DNI:

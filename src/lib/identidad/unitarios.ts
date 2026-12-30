@@ -9,6 +9,7 @@ import {
   buscarContacto,
   pasoBuscarDni,
   pasoConfirmarDni,
+  pasoRevisarConIa,
   pasoDecisionContacto,
   pasoDocumentoExtranjero,
   pasoTieneRuc,
@@ -86,6 +87,14 @@ export async function probarPasoUnitario(paso: PasoId, e: EntradaPrueba, umbralC
     case "BUSCAR_DNI_POR_NOMBRE":
       await pasoBuscarDni(eventos, obligatorio("nombre", "el nombre"));
       return eventos;
+
+    case "REVISAR_CON_IA": {
+      const lead = { dni: obligatorio("dni", "el DNI"), nombre: obligatorio("nombre", "el nombre"), correo: campo("correo"), ruc: "", empresa: "" };
+      const v = await pasoValidarDni(eventos, lead.dni, lead.nombre);
+      const b = v.ok ? await pasoBuscarDni(eventos, lead.nombre) : v;
+      if (v.ok && b.ok && b.valor) await pasoRevisarConIa(eventos, lead, eventos[0].detalle, b.valor);
+      return eventos;
+    }
 
     case "CONFIRMAR_DNI_ORACLE": {
       const umbral = umbralEscrito(e.umbral, umbralConfigurado);

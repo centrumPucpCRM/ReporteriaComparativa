@@ -3,7 +3,7 @@
  *
  *   VALIDAR_DNI ── sí ─────────────────────────────────────────────┐
  *     └ no → DNI_EXTRANJERO_ORACLE ── sí (se salta la regla) ──────┤
- *              └ no → BUSCAR_DNI_POR_NOMBRE → CONFIRMAR_DNI_ORACLE ┤ sí (sigue con ese DNI)
+ *              └ no → BUSCAR_DNI_POR_NOMBRE → REVISAR_CON_IA → CONFIRMAR_DNI_ORACLE ┤ sí (sigue con ese DNI)
  *                                                └ no → NOTIFICAR_DNI → EN ESPERA
  *   TIENE_RUC ── no ───────────────────────────────────────────────┐
  *     └ sí → VALIDAR_RUC ── existe (o no empieza con 20) ──────────┤
@@ -392,17 +392,12 @@ export function pasoBuscarDni(eventos: EventoPaso[], nombreLead: string) {
 
 /**
  * CONFIRMAR_DNI_ORACLE: la mejor ≥ umbral (80% por defecto) cuyo DNI ya esté en Oracle (sin
- * "no contactar"). El umbral usado queda en el evento. `revision` = lo que opinó la IA (modo observación): solo se anota
- * en `revision_ia`, no cambia a quién se elige.
+ * "no contactar"). El umbral usado queda en el evento.
  */
-export function pasoConfirmarDni(eventos: EventoPaso[], candidatos: Candidato[], umbral?: number | null, revision?: Promise<Record<string, unknown> | null>) {
+export function pasoConfirmarDni(eventos: EventoPaso[], candidatos: Candidato[], umbral?: number | null) {
   const u = umbralDni(umbral);
   const conUmbral = { umbral_aceptacion: pct(u.valor), umbral_por_defecto: u.porDefecto, regla: reglaNombre(u.valor) };
-  return correr(eventos, "CONFIRMAR_DNI_ORACLE", async () => {
-    const r = await elegir();
-    const ia = await revision;
-    return ia ? { ...r, detalle: { ...r.detalle, revision_ia: ia } } : r;
-  });
+  return correr(eventos, "CONFIRMAR_DNI_ORACLE", elegir);
 
   async function elegir(): Promise<{ detalle: Record<string, unknown>; valor: { cand: Candidato; contacto: ContactoOracle } | null }> {
     const aptos = candidatos.filter((x) => pasaNombre({ puntaje: x.similitud, peorPalabra: x.peorPalabra ?? 1 }, u.valor));
@@ -483,6 +478,19 @@ async function opinionIa(lead: LeadIdentidad, nombreLead: string, validacion: Re
 }
 
 /**
+ * REVISAR_CON_IA (modo observación): anota lo que opina la IA y no cambia a quién se elige. Nunca detiene el flujo: sin
+ * clave, sin saldo o sin respuesta queda OMITIDO con el motivo. `validacion` = el detalle del evento VALIDAR_DNI.
+ */
+export function pasoRevisarConIa(eventos: EventoPaso[], lead: LeadIdentidad, validacion: Record<string, unknown>, candidatos: Candidato[]) {
+  return correr(eventos, "REVISAR_CON_IA", async () => {
+    const ia = await opinionIa(lead, lead.nombre.replace(/\s+/g, " ").trim(), validacion, candidatos).catch((e) => ({ error: mensaje(e) }) as Record<string, unknown>);
+    if (!ia) return { resultado: "OMITIDO", detalle: { motivo: "Falta configurar la clave de OpenAI (OPENAI_API_KEY)" }, valor: null };
+    if (ia.error) return { resultado: "OMITIDO", detalle: { motivo: `La IA no respondió: ${String(ia.error)}`, ...ia }, valor: null };
+    return { detalle: ia, valor: null };
+  });
+}
+
+/**
  * Nombre separado del DNI que se eligió buscando por nombre (el padrón solo trae el nombre junto): se pregunta a la
  * API de RENIEC. Si no responde o no lo tiene, null y se guarda junto, como antes.
  */
@@ -515,7 +523,9 @@ export async function validarDni(lead: LeadIdentidad, umbral?: number | null): P
   const b = await pasoBuscarDni(eventos, nombreLead);
   if (!b.ok) return { eventos, salida: { estado: "ERROR", paso: "BUSCAR_DNI_POR_NOMBRE", motivo: b.motivo } };
 
-  const c = await pasoConfirmarDni(eventos, b.valor, umbral, opinionIa(lead, nombreLead, eventos[0].detalle, b.valor));
+  await pasoRevisarConIa(eventos, lead, eventos[0].detalle, b.valor);
+
+  const c = await pasoConfirmarDni(eventos, b.valor, umbral);
   if (!c.ok) return { eventos, salida: { estado: "ERROR", paso: "CONFIRMAR_DNI_ORACLE", motivo: c.motivo } };
   if (c.valor) {
     const x = c.valor.cand;

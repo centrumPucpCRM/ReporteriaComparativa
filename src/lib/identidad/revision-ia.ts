@@ -1,6 +1,6 @@
 /**
  * Revisión con IA de los DNI que no pasaron la validación (server-only). MODO OBSERVACIÓN (29/12/2026): solo deja
- * escrito qué habría decidido en `detalle.revision_ia` del evento CONFIRMAR_DNI_ORACLE; no cambia el flujo.
+ * escrito qué habría decidido en el evento REVISAR_CON_IA; no cambia el flujo.
  *
  * Modelo e instrucciones medidos con 98 casos (66 reales y 32 ficticios): si se cambia el texto de INSTRUCCIONES o el
  * modelo, hay que volver a medir. Sin `OPENAI_API_KEY` no se consulta nada. Salen a OpenAI el nombre, el DNI y el correo

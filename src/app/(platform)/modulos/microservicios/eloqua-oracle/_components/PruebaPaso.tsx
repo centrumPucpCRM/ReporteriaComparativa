@@ -8,7 +8,7 @@ import { probarPaso } from "../actions";
 import { TONO, decision } from "../probar/ProbarIdentidad";
 import { esPasoContactoLead } from "./PruebaContactoLead";
 
-const RAMA_DNI: PasoId[] = ["VALIDAR_DNI", "DNI_EXTRANJERO_ORACLE", "BUSCAR_DNI_POR_NOMBRE", "CONFIRMAR_DNI_ORACLE", "NOTIFICAR_DNI"];
+const RAMA_DNI: PasoId[] = ["VALIDAR_DNI", "DNI_EXTRANJERO_ORACLE", "BUSCAR_DNI_POR_NOMBRE", "REVISAR_CON_IA", "CONFIRMAR_DNI_ORACLE", "NOTIFICAR_DNI"];
 const RAMA_RUC: PasoId[] = ["TIENE_RUC", "VALIDAR_RUC", "NOTIFICAR_RUC"];
 const RAMA_CONTACTO: PasoId[] = ["CONTACTO_VALIDO", "SIN_CONTACTO_VALIDO"];
 
@@ -51,6 +51,10 @@ const PRUEBAS: Partial<Record<PasoId, { campos: Campo[]; aviso: string }>> = {
   VALIDAR_DNI: { campos: [DNI, NOMBRE], aviso: `Padrón de SUNAT y API externa. ${SOLO_LEE}` },
   DNI_EXTRANJERO_ORACLE: { campos: [{ k: "dni", placeholder: "Documento", mono: true }], aviso: SIN_LLAMADAS },
   BUSCAR_DNI_POR_NOMBRE: { campos: [NOMBRE], aviso: `Busca en el padrón de SUNAT. ${SOLO_LEE}` },
+  REVISAR_CON_IA: {
+    campos: [DNI, NOMBRE, { k: "correo", placeholder: "Correo" }],
+    aviso: `Valida el DNI, busca los candidatos por nombre y consulta a la IA (OpenAI, tiene costo por uso). ${SOLO_LEE}`,
+  },
   CONFIRMAR_DNI_ORACLE: {
     campos: [NOMBRE, { k: "umbral", placeholder: "Umbral % solo para esta prueba (vacío = el configurado)" }],
     aviso: `Primero busca los candidatos por nombre y luego confirma en Oracle. ${SOLO_LEE}`,
