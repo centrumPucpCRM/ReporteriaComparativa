@@ -3,7 +3,8 @@
  *
  *   VALIDAR_DNI ── sí ─────────────────────────────────────────────┐
  *     └ no → DNI_EXTRANJERO_ORACLE ── sí (se salta la regla) ──────┤
- *              └ no → BUSCAR_DNI_POR_NOMBRE → CONFIRMAR_DNI_ORACLE → REVISAR_CON_IA → DECIDIR_CON_IA ┤ sí
+ *              └ no → BUSCAR_DNI_POR_NOMBRE → CONFIRMAR_DNI_ORACLE ── sí ──┤
+ *                         └ no → REVISAR_CON_IA → DECIDIR_CON_IA ── sí ──┤
  *                                                └ no → NOTIFICAR_DNI → EN ESPERA
  *   TIENE_RUC ── no ───────────────────────────────────────────────┐
  *     └ sí → VALIDAR_RUC ── existe (o no empieza con 20) ──────────┤
@@ -495,7 +496,7 @@ async function reunirEvidencia(lead: LeadIdentidad, nombreLead: string, validaci
 
 /**
  * REVISAR_CON_IA («Evaluación»): de quién cree la IA que es la solicitud. Nunca detiene el flujo: sin clave, sin saldo o
- * sin respuesta queda OMITIDO con el motivo y `valor` null (vale la regla anterior). `validacion` = el detalle de VALIDAR_DNI.
+ * sin respuesta queda OMITIDO con el motivo y `valor` null (se notifica al cliente). `validacion` = el detalle de VALIDAR_DNI.
  */
 export function pasoRevisarConIa(eventos: EventoPaso[], lead: LeadIdentidad, validacion: Record<string, unknown>, candidatos: Candidato[]) {
   return correr<{ entrada: EntradaRevision; evaluacion: RespuestaIa } | null>(eventos, "REVISAR_CON_IA", async () => {
@@ -534,24 +535,16 @@ const FUENTES_DECISION: FuentesDecision = {
  *   trata como PROBABLE.
  * - PROBABLE → una segunda IA reevalúa con más razonamiento y decide. Si no responde, no pasa.
  * - NO_SE_SABE → no pasa.
- * - Sin evaluación (la IA no respondió) → la regla anterior: la coincidencia por nombre que ya está en Oracle.
+ * - Sin evaluación (la IA no respondió) → no pasa.
  * Siempre: el DNI elegido tiene titular conocido y, si es distinto al escrito, su contacto no pidió «no contactar».
  */
 export function pasoDecidirConIa(
   eventos: EventoPaso[],
   revision: { entrada: EntradaRevision; evaluacion: RespuestaIa } | null,
-  porRegla: Candidato | null,
   fuentes: FuentesDecision = FUENTES_DECISION,
 ) {
   return correr<Elegido | null>(eventos, "DECIDIR_CON_IA", async () => {
-    if (!revision) {
-      const motivo = `La IA no evaluó: vale la regla anterior (${porRegla ? "la coincidencia que ya está en Oracle" : "ninguna coincidencia en Oracle"})`;
-      return {
-        resultado: "OMITIDO",
-        detalle: { motivo, pasa: !!porRegla, ...(porRegla ? { dni: porRegla.documento, nombre_oficial: porRegla.nombre } : {}) },
-        valor: porRegla && { dni: porRegla.documento, nombre: porRegla.nombre, coincidencia: porRegla.similitud, fuente: "Padrón SUNAT (búsqueda por nombre)" },
-      };
-    }
+    if (!revision) return { resultado: "OMITIDO", detalle: { motivo: "La IA no evaluó: se notifica al cliente", pasa: false }, valor: null };
     const { entrada, evaluacion } = revision;
     const noPasa = (motivo: string, extra: Record<string, unknown> = {}) => ({ detalle: { pasa: false, evaluacion: evaluacion.decision, motivo, ...extra }, valor: null });
     if (evaluacion.decision === "NO_SE_SABE" || !evaluacion.dni) return noPasa(evaluacion.motivo);
@@ -630,22 +623,37 @@ export async function validarDni(lead: LeadIdentidad, umbral?: number | null): P
   const c = await pasoConfirmarDni(eventos, b.valor, umbral);
   if (!c.ok) return { eventos, salida: { estado: "ERROR", paso: "CONFIRMAR_DNI_ORACLE", motivo: c.motivo } };
 
+  if (c.valor) {
+    const x = c.valor.cand;
+    return {
+      eventos,
+      salida: {
+        estado: "CORREGIDO",
+        dni: x.documento,
+        nombreOficial: x.nombre,
+        partido: partidoParaGuardar(x.nombre, nombreLead, await separadoDeApi(x.documento)),
+        coincidencia: x.similitud,
+        fuente: "Padrón SUNAT (búsqueda por nombre)",
+        umbral: umbralDni(umbral).valor,
+      },
+    };
+  }
+
+  // La IA solo entra si la regla del 80% no lo resolvió, justo antes de avisar al cliente.
   const r = await pasoRevisarConIa(eventos, lead, eventos[0].detalle, b.valor);
-  const d = await pasoDecidirConIa(eventos, r.ok ? r.valor : null, c.valor?.cand ?? null);
+  const d = await pasoDecidirConIa(eventos, r.ok ? r.valor : null);
   if (!d.ok) return { eventos, salida: { estado: "ERROR", paso: "DECIDIR_CON_IA", motivo: d.motivo } };
   if (d.valor) {
     const x = d.valor;
-    const separado = await separadoDeApi(x.dni);
     return {
       eventos,
       salida: {
         estado: x.dni === normalizarDni(lead.dni) ? "VALIDADO" : "CORREGIDO",
         dni: x.dni,
         nombreOficial: x.nombre,
-        partido: partidoParaGuardar(x.nombre, nombreLead, separado),
+        partido: partidoParaGuardar(x.nombre, nombreLead, await separadoDeApi(x.dni)),
         coincidencia: x.coincidencia,
         fuente: x.fuente,
-        ...(r.ok && r.valor ? {} : { umbral: umbralDni(umbral).valor }),
       },
     };
   }

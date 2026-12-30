@@ -12,13 +12,12 @@ const entrada: EntradaRevision = {
 };
 const ev = (o: Partial<RespuestaIa>): RespuestaIa => ({ decision: "SEGURO", dni: "70010001", indicios: ["DNI", "CORREO"], motivo: "ok", ...o });
 const medida = { modelo: "x", ms: 1, a_favor: [], en_contra: [], motivo: "segunda" };
-const candidato = { documento: "70020001", nombre: "LAZARTE PEPE JUAN", similitud: 0.9, peorPalabra: 0.9 } as never;
 
-async function correr(revision: RespuestaIa | null, f: Partial<FuentesDecision> = {}, regla: never | null = null) {
+async function correr(revision: RespuestaIa | null, f: Partial<FuentesDecision> = {}) {
   const eventos: EventoPaso[] = [];
   let segundas = 0;
   const decidir = (async (...a: Parameters<typeof decidirConIa>) => { segundas++; return f.decidir ? f.decidir(...a) : { ...medida, decision: "NO_PASA", dni: null }; }) as typeof decidirConIa;
-  const r = await pasoDecidirConIa(eventos, revision && { entrada, evaluacion: revision }, regla, { titular: async () => null, contactos: async () => [], ...f, decidir });
+  const r = await pasoDecidirConIa(eventos, revision && { entrada, evaluacion: revision }, { titular: async () => null, contactos: async () => [], ...f, decidir });
   return { r, valor: r.ok ? r.valor : undefined, segundas, evento: eventos[0] };
 }
 const pasa = (dni: string) => (async () => ({ ...medida, decision: "PASA", dni })) as unknown as typeof decidirConIa;
@@ -63,11 +62,10 @@ describe("Decisión IA: qué pasa con cada evaluación", () => {
     assert.equal((await correr(ev({ dni: "70020001" }), { contactos: async () => [{ noContactar: true }] })).valor, null);
     assert.equal((await correr(ev({ dni: "70020001" }), { contactos: async () => [{ noContactar: true }, { noContactar: false }] })).valor?.dni, "70020001");
   });
-  it("sin evaluación vale la regla anterior", async () => {
-    const x = await correr(null, {}, candidato as never);
-    assert.equal(x.valor?.dni, "70020001");
+  it("sin evaluación se notifica al cliente", async () => {
+    const x = await correr(null);
+    assert.equal(x.valor, null);
     assert.equal(x.evento.resultado, "OMITIDO");
-    assert.equal((await correr(null)).valor, null);
   });
   it("si Oracle falla es un error que se reintenta, no un rechazo", async () => {
     const x = await correr(ev({ dni: "70020001" }), { contactos: async () => { throw new Error("Oracle caído"); } });

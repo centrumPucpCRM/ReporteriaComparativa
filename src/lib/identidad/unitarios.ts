@@ -96,7 +96,7 @@ export async function probarPasoUnitario(paso: PasoId, e: EntradaPrueba, umbralC
       const b = v.ok ? await pasoBuscarDni(eventos, lead.nombre) : v;
       if (!v.ok || !b.ok || !b.valor) return eventos;
       const r = await pasoRevisarConIa(eventos, lead, eventos[0].detalle, b.valor);
-      if (paso === "DECIDIR_CON_IA" && r.ok && r.valor) await pasoDecidirConIa(eventos, r.valor, null);
+      if (paso === "DECIDIR_CON_IA" && r.ok && r.valor) await pasoDecidirConIa(eventos, r.valor);
       return eventos;
     }
 

@@ -257,7 +257,7 @@ function identidad(): DisposicionH {
     ES_CORRECCION: { x: 1360, y: Y1, decision: true, etiqueta: "arriba" },
     DNI_EXTRANJERO_ORACLE: { x: 336, y: Y2, decision: true, etiqueta: "abajo" },
     BUSCAR_DNI_POR_NOMBRE: { x: 432, y: Y2, etiqueta: "abajo" },
-    CONFIRMAR_DNI_ORACLE: { x: 528, y: Y2, etiqueta: "abajo" },
+    CONFIRMAR_DNI_ORACLE: { x: 528, y: Y2, decision: true, etiqueta: "abajo" },
     REVISAR_CON_IA: { x: 624, y: Y2, etiqueta: "abajo" },
     DECIDIR_CON_IA: { x: 720, y: Y2, decision: true, etiqueta: "abajo" },
     NOTIFICAR_DNI: { x: 816, y: Y2, etiqueta: "der" },
@@ -270,6 +270,7 @@ function identidad(): DisposicionH {
   const ruc = f.p("TIENE_RUC");
   const ec = f.p("ES_CORRECCION");
   const ext = f.p("DNI_EXTRANJERO_ORACLE");
+  const con = f.p("CONFIRMAR_DNI_ORACLE");
   const dec = f.p("DECIDIR_CON_IA");
   const vr = f.p("VALIDAR_RUC");
   const des = f.p("DESATORAR_ORIGINAL");
@@ -286,14 +287,19 @@ function identidad(): DisposicionH {
     "DNI_EXTRANJERO_ORACLE-vuelta", "DNI_EXTRANJERO_ORACLE", "TIENE_RUC", "base", [[ext.x, arriba(ext)], [ext.x, Y1], [izq(ruc), Y1]],
     [...usada("DNI_EXTRANJERO_ORACLE"), ...noUsada(...trasExtranjero)], { texto: "sí · salta la regla", x: ext.x + 8, y: YM, ancla: "start" }, "DNI_EXTRANJERO_ORACLE",
   );
-  // Las solicitudes de antes del 30/12/2026 no tienen eventos de la IA: todo el tramo se enciende con la búsqueda.
-  const busco = usada("BUSCAR_DNI_POR_NOMBRE");
-  f.fila("BUSCAR_DNI_POR_NOMBRE", "CONFIRMAR_DNI_ORACLE", "base", undefined, busco);
-  f.fila("CONFIRMAR_DNI_ORACLE", "REVISAR_CON_IA", "base", undefined, busco);
-  f.fila("REVISAR_CON_IA", "DECIDIR_CON_IA", "base", undefined, busco);
+  // La IA solo entra si la regla del 80% dijo que no. Las que se avisaron antes del 30/12/2026 no tienen eventos de la IA:
+  // el tramo se enciende igual con el aviso.
+  const conIa: CondicionH[] = [{ nodos: ["REVISAR_CON_IA", "DECIDIR_CON_IA", "NOTIFICAR_DNI"], usada: true }];
+  f.fila("BUSCAR_DNI_POR_NOMBRE", "CONFIRMAR_DNI_ORACLE", "base", undefined, usada("BUSCAR_DNI_POR_NOMBRE"));
+  f.camino(
+    "CONFIRMAR_DNI_ORACLE-vuelta", "CONFIRMAR_DNI_ORACLE", "TIENE_RUC", "base", [[con.x, arriba(con)], [con.x, Y1], [izq(ruc), Y1]],
+    [...usada("CONFIRMAR_DNI_ORACLE"), ...noUsada("REVISAR_CON_IA", "DECIDIR_CON_IA", "NOTIFICAR_DNI")], { texto: "sí · usa ese documento", x: con.x + 8, y: YM, ancla: "start" }, "CONFIRMAR_DNI_ORACLE",
+  );
+  f.fila("CONFIRMAR_DNI_ORACLE", "REVISAR_CON_IA", "base", "no", conIa);
+  f.fila("REVISAR_CON_IA", "DECIDIR_CON_IA", "base", undefined, conIa);
   f.camino(
     "DECIDIR_CON_IA-vuelta", "DECIDIR_CON_IA", "TIENE_RUC", "base", [[dec.x, arriba(dec)], [dec.x, Y1], [izq(ruc), Y1]],
-    [...busco, ...noUsada("NOTIFICAR_DNI"), ...usada("TIENE_RUC")], { texto: "sí · usa ese documento", x: dec.x + 8, y: YM, ancla: "start" },
+    [...usada("DECIDIR_CON_IA"), ...noUsada("NOTIFICAR_DNI")], { texto: "sí · la IA lo identificó", x: dec.x + 8, y: YM, ancla: "start" }, "DECIDIR_CON_IA",
   );
   f.fila("DECIDIR_CON_IA", "NOTIFICAR_DNI", "base", "no", usada("NOTIFICAR_DNI"));
   f.termina("NOTIFICAR_DNI", "ambar", YT);

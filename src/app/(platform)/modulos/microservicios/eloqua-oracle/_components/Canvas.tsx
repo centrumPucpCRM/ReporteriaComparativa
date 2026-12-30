@@ -222,7 +222,7 @@ const POS: Record<PasoId, Pos> = {
   VALIDAR_DNI: { x: EJE, y: 520, decision: true, etiqueta: "izq" },
   DNI_EXTRANJERO_ORACLE: { x: LADO, y: 560, decision: true, etiqueta: "der" },
   BUSCAR_DNI_POR_NOMBRE: { x: LADO, y: 628, etiqueta: "der" },
-  CONFIRMAR_DNI_ORACLE: { x: LADO, y: 694, etiqueta: "der" },
+  CONFIRMAR_DNI_ORACLE: { x: LADO, y: 694, decision: true, etiqueta: "der" },
   REVISAR_CON_IA: { x: LADO, y: 760, etiqueta: "der" },
   DECIDIR_CON_IA: { x: LADO, y: 828, decision: true, etiqueta: "der" },
   NOTIFICAR_DNI: { x: LADO, y: 900, etiqueta: "der" },
@@ -380,12 +380,16 @@ function construirAristas(): Arista[] {
         etiqueta: { texto: "no", x: LADO + 10, y: (abajo(o.extranjero) + arriba(o.buscar)) / 2 + 4, ancla: "start" },
       });
     }
-    // Las solicitudes de antes de la IA no tienen esos eventos: el tramo se enciende con la búsqueda.
-    const busco: Condicion[] = [...base, { nodos: [o.buscar], usada: true }];
-    recta(o.buscar, o.confirmar, "base", { si: busco });
-    recta(o.confirmar, o.evaluar, "base", { si: busco });
-    recta(o.evaluar, o.decidir, "base", { si: busco });
-    vuelta(o.decidir, o.hacia, "sí · usa ese documento", [...busco, { nodos: [o.notificar], usada: false }, { nodos: [o.hacia], usada: true }]);
+    // La IA solo entra si la regla del 80% dijo que no. Las avisadas antes de la IA no tienen esos eventos: el tramo se enciende con el aviso.
+    const conIa: Condicion[] = [...base, { nodos: [o.evaluar, o.decidir, o.notificar], usada: true }];
+    recta(o.buscar, o.confirmar, "base", { si: [...base, { nodos: [o.buscar], usada: true }] });
+    vuelta(o.confirmar, o.hacia, "sí · usa ese documento", [...base, { nodos: [o.confirmar], usada: true }, { nodos: [o.evaluar, o.decidir, o.notificar], usada: false }]);
+    recta(o.confirmar, o.evaluar, "base", {
+      si: conIa,
+      etiqueta: { texto: "no", x: LADO - 10, y: (abajo(o.confirmar) + arriba(o.evaluar)) / 2 + 4, ancla: "end" },
+    });
+    recta(o.evaluar, o.decidir, "base", { si: conIa });
+    vuelta(o.decidir, o.hacia, "sí · la IA lo identificó", [...base, { nodos: [o.decidir], usada: true }, { nodos: [o.notificar], usada: false }]);
     recta(o.decidir, o.notificar, "base", {
       si: [...base, { nodos: [o.notificar], usada: true }],
       etiqueta: { texto: "no · se avisa al cliente", x: LADO + 10, y: (abajo(o.decidir) + arriba(o.notificar)) / 2 + 4, ancla: "start" },
