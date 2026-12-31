@@ -464,7 +464,7 @@ export interface DuplicadoDni {
   candidatos: CandidatoDuplicado[];
   /** Contacto que se queda (el del lead más reciente). */
   elegido_party_id: string | null;
-  /** UNIFICADO = todo movido y los vacíos eliminados · PARCIAL = alguno no se pudo eliminar · ERROR = falló un movimiento. */
+  /** UNIFICADO = todo movido y los vacíos eliminados · PARCIAL = alguno no se pudo eliminar o tiene leads que Oracle no deja mover · ERROR = falló un movimiento. */
   estado?: "UNIFICADO" | "PARCIAL" | "ERROR" | null;
   revisado: boolean;
   revisado_por: string | null;
@@ -728,6 +728,12 @@ export function formatoFecha(iso: string | null | undefined): string {
     minute: "2-digit",
   });
 }
+
+/**
+ * UNIFICAR_CONTACTOS: Oracle rechaza cualquier edición de algunos leads calificados de la carga de 2015-2016 («La actividad
+ * seleccionada no corresponde con el Estado Calificada»). Reintentar no lo arregla, así que no detiene el flujo. Solo ese 400.
+ */
+export const esLeadBloqueadoPorOracle = (error: string) => /respondió 400\b.*actividad seleccionada no corresponde con el estado/i.test(error);
 
 /** Detenidas por un error del sistema: el cron las reintenta solo. EN_ESPERA no está: le toca corregir al cliente. */
 export const ESTADOS_REINTENTO_AUTOMATICO: EstadoSolicitud[] = ["ERROR", "PARCIAL", "CODIGO_INACTIVO"];

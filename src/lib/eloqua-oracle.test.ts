@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ESTADOS_REINTENTO_AUTOMATICO, ETAPAS, PASOS, contactoPrevio, etapaDe, infoFicha, nombreFormulario, origenSolicitud, resumenEvento, textoOrigen, tipoAccionDePayload, formularioDePayload } from "./eloqua-oracle";
+import { ESTADOS_REINTENTO_AUTOMATICO, ETAPAS, PASOS, contactoPrevio, esLeadBloqueadoPorOracle, etapaDe, infoFicha, nombreFormulario, origenSolicitud, resumenEvento, textoOrigen, tipoAccionDePayload, formularioDePayload } from "./eloqua-oracle";
 
 describe("ETAPAS: la vista principal del lienzo", () => {
   it("son 5", () => assert.equal(ETAPAS.length, 5));
@@ -84,5 +84,15 @@ describe("reintento automático", () => {
     assert.deepEqual(contactoPrevio({ correo_valido: true, telefono_valido: true }), { correoPrevio: true, telefonoPrevio: true });
     assert.deepEqual(contactoPrevio({ correo_valido: false, telefono_valido: true }), { telefonoPrevio: true });
     assert.deepEqual(contactoPrevio({ correo_valido: null }), {});
+  });
+});
+
+describe("unificar duplicados: leads antiguos que Oracle no deja mover", () => {
+  it("solo ese rechazo de Oracle deja seguir; lo demás sigue siendo error", () => {
+    assert.equal(esLeadBloqueadoPorOracle("Oracle CRM respondió 400: La actividad seleccionada no corresponde con el Estado Calificada"), true);
+    assert.equal(esLeadBloqueadoPorOracle("Oracle CRM respondió 400: El postulante ya está registrado al programa elegido"), false);
+    assert.equal(esLeadBloqueadoPorOracle("Oracle CRM respondió 503: Service Unavailable"), false);
+    assert.equal(esLeadBloqueadoPorOracle("Oracle CRM respondió 500: La actividad seleccionada no corresponde con el Estado Calificada"), false);
+    assert.equal(esLeadBloqueadoPorOracle("The operation was aborted due to timeout"), false);
   });
 });

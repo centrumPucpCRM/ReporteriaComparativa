@@ -11,12 +11,14 @@
  *   - Cada contacto que queda vacío (sin leads, oportunidades ni actividades) se elimina: Oracle lo deja
  *     inactivo (PartyStatus = I). Antes se le cambia el DNI por 99 + PartyNumber, o seguiría bloqueándolo para crear otro. Si aún le queda algo o Oracle no deja eliminarlo, queda para revisión
  *     (PARCIAL) y el flujo sigue con el que se queda.
- *   - Si falla un movimiento, ERROR: el flujo se detiene y al reintentar retoma lo que faltó (lo ya
+ *   - Un lead antiguo que Oracle no deja editar por su propia validación (`esLeadBloqueadoPorOracle`: calificados de
+ *     2015-2016 sin actividad válida) se queda en su contacto, que no se elimina: PARCIAL y el flujo sigue.
+ *   - Si falla cualquier otro movimiento, ERROR: el flujo se detiene y al reintentar retoma lo que faltó (lo ya
  *     movido ya es del que se queda, que sigue teniendo el lead más reciente: no se duplica nada).
  *
  * El DNI del que se queda lo corrige después ACTUALIZAR_CONTACTO (p. ej. "73040421 " con espacio).
  */
-import type { CandidatoDuplicado, DuplicadoDni } from "@/lib/eloqua-oracle";
+import { esLeadBloqueadoPorOracle, type CandidatoDuplicado, type DuplicadoDni } from "@/lib/eloqua-oracle";
 import { camposTareaLead } from "@/lib/eloqua-oracle-lead";
 import type { EventoPaso } from "@/lib/identidad/pasos";
 import {
@@ -175,12 +177,13 @@ export async function unificarContactos(dni: string, contactos: ContactoOracle[]
     const oportunidadesMovidas: string[] = [];
     let actividadesMovidas = 0;
     const fallos: string[] = [];
+    const bloqueados: string[] = [];
     for (const l of o.leads) {
       try {
         await moverLeadAContacto(l.leadId, destino);
         leadsMovidos.push(l.leadNumber);
       } catch (e) {
-        fallos.push(`lead ${l.leadNumber}: ${mensaje(e)}`);
+        (esLeadBloqueadoPorOracle(mensaje(e)) ? bloqueados : fallos).push(`lead ${l.leadNumber}: ${mensaje(e)}`);
       }
     }
     for (const op of o.oportunidades) {
@@ -204,6 +207,8 @@ export async function unificarContactos(dni: string, contactos: ContactoOracle[]
     let noEliminado: string | null = null;
     if (fallos.length) {
       noEliminado = `No se movió todo: ${fallos.length} con error`;
+    } else if (bloqueados.length) {
+      noEliminado = `Oracle no deja mover ${bloqueados.length === 1 ? "1 lead antiguo" : `${bloqueados.length} leads antiguos`}: ${bloqueados[0]}`;
     } else {
       // Se vuelve a mirar antes de borrar: pudo entrarle algo mientras tanto. Nada puede quedar colgado de un contacto inactivo.
       try {
@@ -254,6 +259,7 @@ export async function unificarContactos(dni: string, contactos: ContactoOracle[]
       eliminado,
       ...(noEliminado ? { no_eliminado: noEliminado } : {}),
       ...(fallos.length ? { errores: fallos } : {}),
+      ...(bloqueados.length ? { leads_bloqueados: bloqueados } : {}),
       ...(tareas.length ? { actividad_en_cada_lead: tareas } : {}),
     });
   }
