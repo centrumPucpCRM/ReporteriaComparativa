@@ -60,7 +60,7 @@ const PRUEBAS: Partial<Record<PasoId, { campos: Campo[]; aviso: string }>> = {
     aviso: `Valida el DNI, busca los candidatos por nombre y consulta a las dos IA (OpenAI, tiene costo por uso). ${SOLO_LEE}`,
   },
   CONFIRMAR_DNI_ORACLE: {
-    campos: [NOMBRE, { k: "umbral", placeholder: "Umbral % solo para esta prueba (vacío = el configurado)" }],
+    campos: [DNI, NOMBRE, { k: "umbral", placeholder: "Umbral % solo para esta prueba (vacío = el configurado)" }],
     aviso: `Primero busca los candidatos por nombre y luego confirma en Oracle. ${SOLO_LEE}`,
   },
   TIENE_RUC: { campos: [{ k: "ruc", placeholder: "RUC (vacío = no tiene)", mono: true }], aviso: SIN_LLAMADAS },

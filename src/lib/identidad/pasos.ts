@@ -397,28 +397,54 @@ export function pasoBuscarDni(eventos: EventoPaso[], nombreLead: string) {
   });
 }
 
+/** Dígitos que puede variar el DNI de un candidato respecto del escrito para tomarlo como error de tipeo. */
+export const MAX_DIGITOS_DISTINTOS = 2;
+
+/** ¿Los separan como mucho 2 dígitos cambiados, de más o de menos? Sin DNI escrito, nunca. */
+export function dniParecido(escrito: string, candidato: string): boolean {
+  const a = normalizarDni(escrito) || escrito.replace(/\D/g, "");
+  const b = normalizarDni(candidato) || candidato.replace(/\D/g, "");
+  if (!a || !b) return false;
+  let fila = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const nueva = [i];
+    for (let j = 1; j <= b.length; j++) nueva[j] = Math.min(fila[j] + 1, nueva[j - 1] + 1, fila[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    fila = nueva;
+  }
+  return fila[b.length] <= MAX_DIGITOS_DISTINTOS;
+}
+
 /**
- * CONFIRMAR_DNI_ORACLE: la mejor ≥ umbral (80% por defecto) cuyo DNI ya esté en Oracle (sin
- * "no contactar"). El umbral usado queda en el evento.
+ * CONFIRMAR_DNI_ORACLE: la mejor ≥ umbral (80% por defecto) cuyo DNI se parezca al escrito (`dniParecido`) y ya esté en
+ * Oracle (sin "no contactar"). El nombre solo no basta: hay homónimos (31/12/2026, #1489 y #1536 fueron al contacto de
+ * otra persona); esos los ve la IA. El umbral usado queda en el evento.
  */
-export function pasoConfirmarDni(eventos: EventoPaso[], candidatos: Candidato[], umbral?: number | null) {
+export function pasoConfirmarDni(
+  eventos: EventoPaso[],
+  dniEscrito: string,
+  candidatos: Candidato[],
+  umbral?: number | null,
+  contactosDe: (dni: string) => Promise<ContactoOracle[]> = (dni) => contactosPorDocumento(variantesDni(dni)),
+) {
   const u = umbralDni(umbral);
   const conUmbral = { umbral_aceptacion: pct(u.valor), umbral_por_defecto: u.porDefecto, regla: reglaNombre(u.valor) };
   return correr(eventos, "CONFIRMAR_DNI_ORACLE", elegir);
 
   async function elegir(): Promise<{ detalle: Record<string, unknown>; valor: { cand: Candidato; contacto: ContactoOracle } | null }> {
-    const aptos = candidatos.filter((x) => pasaNombre({ puntaje: x.similitud, peorPalabra: x.peorPalabra ?? 1 }, u.valor));
+    const porNombre = candidatos.filter((x) => pasaNombre({ puntaje: x.similitud, peorPalabra: x.peorPalabra ?? 1 }, u.valor));
+    const aptos = porNombre.filter((x) => dniParecido(dniEscrito, x.documento));
     // Cada candidato con su veredicto; los que pasan, además, con lo que se encontró en Oracle (en orden).
     const revision = tablaPersonas(candidatos, u.valor).map((f) => ({ ...f, oracle: f.pasa === "sí" ? "no revisado: ya se eligió uno mejor" : "—" }));
     const marcar = (dni: string, oracle: string) => {
       const f = revision.find((r) => r.documento === dni);
       if (f) f.oracle = oracle;
     };
-    const base = { ...conUmbral, pasan_la_regla: aptos.length, de: candidatos.length };
+    for (const x of porNombre) if (!aptos.includes(x)) marcar(x.documento, "descartado: su DNI no se parece al escrito");
+    const base = { ...conUmbral, dni_escrito: dniEscrito, pasan_la_regla: porNombre.length, con_dni_parecido: aptos.length, de: candidatos.length };
     if (!aptos.length) {
-      return { detalle: { ...base, ninguna_pasa: true, candidatos: revision }, valor: null };
+      return { detalle: { ...base, ...(porNombre.length ? { ninguno_con_dni_parecido: true } : { ninguna_pasa: true }), candidatos: revision }, valor: null };
     }
-    const enOracle = await Promise.all(aptos.map((x) => contactosPorDocumento(variantesDni(x.documento))));
+    const enOracle = await Promise.all(aptos.map((x) => contactosDe(x.documento)));
     const descartados: Record<string, unknown>[] = [];
     const sinOracle: string[] = [];
     for (let i = 0; i < aptos.length; i++) {
@@ -620,7 +646,7 @@ export async function validarDni(lead: LeadIdentidad, umbral?: number | null): P
   const b = await pasoBuscarDni(eventos, nombreLead);
   if (!b.ok) return { eventos, salida: { estado: "ERROR", paso: "BUSCAR_DNI_POR_NOMBRE", motivo: b.motivo } };
 
-  const c = await pasoConfirmarDni(eventos, b.valor, umbral);
+  const c = await pasoConfirmarDni(eventos, lead.dni, b.valor, umbral);
   if (!c.ok) return { eventos, salida: { estado: "ERROR", paso: "CONFIRMAR_DNI_ORACLE", motivo: c.motivo } };
 
   if (c.valor) {

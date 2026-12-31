@@ -103,7 +103,7 @@ export async function probarPasoUnitario(paso: PasoId, e: EntradaPrueba, umbralC
     case "CONFIRMAR_DNI_ORACLE": {
       const umbral = umbralEscrito(e.umbral, umbralConfigurado);
       const b = await pasoBuscarDni(eventos, obligatorio("nombre", "el nombre"));
-      if (b.ok) await pasoConfirmarDni(eventos, b.valor, umbral);
+      if (b.ok) await pasoConfirmarDni(eventos, campo("dni"), b.valor, umbral);
       return eventos;
     }
 

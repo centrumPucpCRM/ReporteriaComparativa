@@ -79,7 +79,7 @@ export const NOTA: Partial<Record<PasoId, { texto: string | string[]; correo?: b
   ACTUALIZAR_CONTACTO: { texto: ["🔒 DNI/nombre validados no se editan", "falta un campo → de Oracle (sin «no deseo»)"] },
   CREAR_CONTACTO: { texto: "🔒 marca DNI/nombre como validados" },
   UNIFICAR_CONTACTOS: { texto: ["2+ con el DNI → al del lead más reciente", "el que queda vacío se elimina"] },
-  CONFIRMAR_DNI_ORACLE: { texto: ["excluye", "«no contactar»"] },
+  CONFIRMAR_DNI_ORACLE: { texto: ["y DNI parecido", "al escrito"] },
   REGLA_VENDEDORES: { texto: "programa sin territorio: se detiene" },
   REGLA_HISTORIAL: { texto: "último año · si Oracle falla, no va a ruleta" },
   REGLA_ES_CRUZADA: { texto: "¿su Cartera + JP está en CarteraPlusJP?" },

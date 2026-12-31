@@ -142,6 +142,7 @@ export function decision(e: EventoPaso): { texto: string; tono: "verde" | "rojo"
       const m = d.mejor as Record<string, unknown> | undefined;
       if (m?.en_oracle) return { texto: `Sí · ${m.dni ?? m.ruc} (${m.coincidencia}) ya está en Oracle: sigue con ese documento`, tono: "verde" };
       if (d.ninguna_pasa) return { texto: `No · ninguna de las ${d.de} pasa la regla`, tono: "ambar" };
+      if (d.ninguno_con_dni_parecido) return { texto: "No · coincide el nombre, pero ningún DNI se parece al escrito", tono: "ambar" };
       return { texto: d.ninguna_mayor_a ? `No · ninguna llega a ${d.ninguna_mayor_a}` : "No · ninguna de las que pasan la regla está en Oracle", tono: "ambar" };
     }
     case "TIENE_RUC":
